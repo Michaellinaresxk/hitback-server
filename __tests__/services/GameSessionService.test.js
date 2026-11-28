@@ -298,7 +298,8 @@ describe('GameSessionService contracts used by Expo', () => {
         backstageInterval: 3,
       });
       expect(digital.session.backstageDeck).toBeUndefined();
-      expect(service.sessions.get(digital.session.id).backstageDeck).toHaveLength(12);
+      // 12 cartas menos FEATURING/DUEL/ALLIANCE (2 jugadores).
+      expect(service.sessions.get(digital.session.id).backstageDeck).toHaveLength(9);
     });
 
     test('never draws a backstage card in Vinilo', async () => {
@@ -327,7 +328,10 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(reveal.session.backstageCard).toEqual(reveal.results.backstage);
       expect(reveal.session.backstageDeck).toBeUndefined();
       expect(reveal.session.lastBackstageCard).toBeUndefined();
-      expect(live.backstageDeck).toHaveLength(11);
+      // Con 2 jugadores el mazo excluye FEATURING/DUEL/ALLIANCE (9 cartas).
+      expect(live.backstageDeck).toHaveLength(8);
+      expect(live.backstageDeck).not.toContain('DUEL');
+      expect(live.backstageDeck).not.toContain('ALLIANCE');
       expect(live.lastBackstageCard).toBe(reveal.results.backstage.cardType);
     });
 
@@ -524,6 +528,91 @@ describe('GameSessionService contracts used by Expo', () => {
       ).toBe(true);
       expect(live.players[0].score).toBe(3);
       expect(live.players[1].score).toBe(7);
+    });
+  });
+
+  describe('cartas que afectan al portador de la carta', () => {
+    test('MUTE congela a quien obtiene la carta, no al oponente, desde la ronda siguiente', async () => {
+      const { session } = createSession(service, {
+        players: ['Ada', 'Lin'],
+        playMode: 'digital',
+      });
+      service.startGame(session.id);
+      const live = service.sessions.get(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, 'player_2');
+      live.backstageCard = {
+        playerId: 'player_1',
+        cardType: 'MUTE',
+        position: 3,
+        cityId: 'city_0_3',
+      };
+
+      const applied = service.applyReactionCard(session.id, {
+        sourcePlayerId: 'player_1',
+        cardType: 'MUTE',
+        targetPlayerId: 'player_2', // heredado de clientes anteriores: se ignora
+      });
+      expect(applied.success).toBe(true);
+      expect(applied.event).toMatchObject({
+        action: 'frozen',
+        targetPlayerId: 'player_1',
+      });
+      expect(live.activeEffects[0]).toMatchObject({
+        type: 'FREEZE',
+        sourceCard: 'MUTE',
+        targetPlayerIds: ['player_1'],
+        activeFromRound: 2,
+      });
+      expect(live.players[0].effects.isFrozen).toBe(false);
+
+      await service.nextRound(session.id);
+      expect(live.players[0].effects.isFrozen).toBe(true);
+      expect(live.players[1].effects.isFrozen).toBe(false);
+      expect(service.revealAnswer(session.id, 'player_1')).toMatchObject({
+        success: false,
+        reason: 'PLAYER_FROZEN',
+      });
+    });
+
+    test('MANAGEMENT FEE resta 1 al portador e ignora el objetivo', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      const live = service.sessions.get(session.id);
+      live.players[0].score = 5;
+      live.players[1].score = 7;
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'MANAGEMENT_FEE',
+          targetPlayerId: 'player_2',
+        }),
+      ).toMatchObject({
+        success: true,
+        event: { holderId: 'player_1', delta: -1 },
+      });
+      expect(live.players[0].score).toBe(4);
+      expect(live.players[1].score).toBe(7);
+    });
+
+    test('COPYRIGHTS sin puntos recientes no falla ni muta puntaje', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      const live = service.sessions.get(session.id);
+      live.players[1].score = 3;
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'COPYRIGHTS',
+          targetPlayerId: 'player_2',
+          payload: { lastAwardedPoints: 1 },
+        }),
+      ).toMatchObject({ success: true, event: { deduction: 0 } });
+      expect(live.players[1].score).toBe(3);
     });
   });
 });
