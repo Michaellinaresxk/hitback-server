@@ -82,7 +82,7 @@ function setupRoutes(app) {
         audioFile: '001_despacito.mp3',
         questions: {
           song: { question: '¿Cuál es la canción?', answer: 'Despacito', points: 1 },
-          artist: { question: '¿Quién la canta?', answer: 'Luis Fonsi ft. Daddy Yankee', points: 2 }
+          artist: { question: '¿Quién la canta?', answer: 'Luis Fonsi ft. Daddy Yankee', points: 1 }
         }
       },
       {
@@ -93,7 +93,7 @@ function setupRoutes(app) {
         audioFile: '002_bohemian_rhapsody.mp3',
         questions: {
           song: { question: '¿Cuál es la canción?', answer: 'Bohemian Rhapsody', points: 1 },
-          artist: { question: '¿Quién la canta?', answer: 'Queen', points: 2 }
+          artist: { question: '¿Quién la canta?', answer: 'Queen', points: 1 }
         }
       }
     ], 'Tracks list retrieved (sample data)');
@@ -115,7 +115,7 @@ function setupRoutes(app) {
       audioUrl: `${req.protocol}://${req.get('host')}/audio/tracks/${id}_sample.mp3`,
       questions: {
         song: { question: '¿Cuál es la canción?', answer: `Sample Track ${id}`, points: 1 },
-        artist: { question: '¿Quién la canta?', answer: 'Sample Artist', points: 2 }
+        artist: { question: '¿Quién la canta?', answer: 'Sample Artist', points: 1 }
       },
       status: 'temporary sample data'
     };

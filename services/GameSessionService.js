@@ -833,14 +833,15 @@ class GameSessionService {
     // target score. Validation above ensures no partial settlement is possible.
     const settledModifiers = [];
     if (winnerId && scoreModifiers.alliancePartnerId) {
-      const share = Math.floor(results.pointsAwarded / 2);
-      const winner = session.players.find((player) => player.id === winnerId);
+      // ReactionCardRules: pacto mutuo, ambos ganan 1 pt si cualquiera acierta.
+      // El ganador ya recibió sus puntos por la respuesta; el partner recibe +1.
       const partner = session.players.find(
         (player) => player.id === scoreModifiers.alliancePartnerId,
       );
-      winner.score = Math.max(0, winner.score - share);
-      partner.score += share;
-      settledModifiers.push({ type: 'ALLIANCE', playerId: partner.id, points: share });
+      if (partner) {
+        partner.score += 1;
+        settledModifiers.push({ type: 'ALLIANCE', playerId: partner.id, points: 1 });
+      }
     }
 
     if (winnerId && scoreModifiers.featuringPartnerId) {
@@ -1202,17 +1203,23 @@ class GameSessionService {
         const p1Has = this._getPlayerAlliance(session, sourcePlayerId);
         const p2Has = this._getPlayerAlliance(session, p2);
         if (p1Has || p2Has) return { success: false, error: 'Uno de los jugadores ya tiene alianza activa', statusCode: 400 };
+        // La alianza rige en la próxima ronda: el contador se reduce al avanzar.
         session.alliances.push({
           id: `all_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-          player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 3, createdAtRound: round, status: 'active',
+          player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 2, createdAtRound: round, status: 'active',
         });
-        resultData = { player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 3 };
+        resultData = { player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 2 };
         break;
       }
       case 'ROYALTIES': {
         const maxScore = Math.max(...session.players.map((p) => p.score));
-        const leaders = session.players.filter((p) => p.score === maxScore && p.id !== sourcePlayerId).map((p) => p.id);
-        if (leaders.length === 0) return { success: false, error: 'No hay líder válido para ROYALTIES', statusCode: 400 };
+        // Si el current player es el líder (o empata en el primer puesto),
+        // la carta no tiene efecto: no se roba puntos a sí mismo.
+        if (source.score === maxScore) {
+          resultData = { noEffect: true, reason: 'SOURCE_IS_LEADER', holderId: sourcePlayerId };
+          break;
+        }
+        const leaders = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
         const leaderId = this._stablePick(leaders, `${session.id}:${round}:ROYALTIES:${sourcePlayerId}`);
         const leader = this._getPlayer(session, leaderId);
         leader.score = Math.max(0, leader.score - 1);
@@ -1223,11 +1230,11 @@ class GameSessionService {
       case 'COPYRIGHTS': {
         if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
         const points = Math.max(0, Number(payload.lastAwardedPoints) || 0);
-        const deduction = Math.floor(points / 2);
-        // Si no hay puntos recientes que recortar, la carta no hace nada:
-        // no es un error de la partida ni debe mostrar un aviso rojo.
-        if (deduction <= 0) {
-          resultData = { targetPlayerId, deduction: 0, sourcePoints: points };
+        // Roba TODOS los puntos que se llevó el ganador de la última ronda.
+        // Sin ronda previa con puntos, la carta no hace nada (sin aviso rojo).
+        const deduction = points;
+        if (deduction === 0) {
+          resultData = { targetPlayerId, deduction: 0, sourcePoints: points, noEffect: true };
           break;
         }
         const target = this._getPlayer(session, targetPlayerId);
@@ -1259,10 +1266,17 @@ class GameSessionService {
         const leaderIds = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
         const leaderId = this._stablePick(leaderIds, `${session.id}:${round}:CHARITY_LEADER:${sourcePlayerId}`);
         const leader = this._getPlayer(session, leaderId);
-        if (!leader || leader.score <= 0) return { success: false, error: 'No hay líder con puntos para donar', statusCode: 400 };
+        // Sin efecto silencioso: el modal/cliente lo explica, no es un error.
+        if (!leader || leader.score <= 0) {
+          resultData = { noEffect: true, reason: 'LEADER_NO_POINTS' };
+          break;
+        }
         const minScore = Math.min(...session.players.map((p) => p.score));
         const recipients = session.players.filter((p) => p.score === minScore && p.id !== leaderId).map((p) => p.id);
-        if (recipients.length === 0) return { success: false, error: 'No hay destinatario válido', statusCode: 400 };
+        if (recipients.length === 0) {
+          resultData = { noEffect: true, reason: 'NO_RECIPIENT' };
+          break;
+        }
         const recipientId = this._stablePick(recipients, `${session.id}:${round}:CHARITY_RECIPIENT:${sourcePlayerId}`);
         const recipient = this._getPlayer(session, recipientId);
         leader.score = Math.max(0, leader.score - 1);

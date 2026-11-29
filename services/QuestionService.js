@@ -23,14 +23,14 @@ class QuestionService {
     // Tipos que requieren datos extra en el track
     this.STORED_TYPES = ['lyrics', 'challenge'];
 
-    // Puntos base por tipo
+    // Regla HITBACK: TODAS las preguntas valen 1 punto, sin importar el tipo.
     this.BASE_POINTS = {
       song: 1,
-      artist: 2,
-      decade: 2,
-      year: 3,
-      lyrics: 3,
-      challenge: 5
+      artist: 1,
+      decade: 1,
+      year: 1,
+      lyrics: 1,
+      challenge: 1
     };
   }
 

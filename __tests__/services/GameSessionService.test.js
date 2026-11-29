@@ -52,7 +52,7 @@ describe('GameSessionService contracts used by Expo', () => {
         type: 'song',
         question: 'Name this song',
         answer: 'Test Track',
-        points: 2,
+        points: 1,
         hints: [],
         icon: 'music',
       })),
@@ -94,12 +94,12 @@ describe('GameSessionService contracts used by Expo', () => {
 
     const reveal = service.revealAnswer(session.id, 'player_1');
     expect(reveal.success).toBe(true);
-    expect(reveal.results.pointsAwarded).toBe(4);
-    expect(reveal.players[0].score).toBe(4);
+    expect(reveal.results.pointsAwarded).toBe(3);
+    expect(reveal.players[0].score).toBe(3);
     expect(reveal.players[0].stats.correctAnswers).toBe(1);
     expect(service.applyScoreDelta(session.id, 'player_1', 1, 'TEST')).toMatchObject({
       success: true,
-      player: { newScore: 5 },
+      player: { newScore: 4 },
     });
   });
 
@@ -112,7 +112,7 @@ describe('GameSessionService contracts used by Expo', () => {
     const firstReveal = service.revealAnswer(session.id, 'player_1');
 
     expect(firstReveal.players[0]).toMatchObject({
-      score: 4,
+      score: 3,
       stats: { correctAnswers: 1 },
     });
 
@@ -120,7 +120,7 @@ describe('GameSessionService contracts used by Expo', () => {
     const secondReveal = service.revealAnswer(session.id, 'player_1');
 
     expect(secondReveal.players[0]).toMatchObject({
-      score: 6,
+      score: 4,
       stats: { correctAnswers: 2 },
     });
     expect(secondReveal.players[1]).toMatchObject({
@@ -132,7 +132,7 @@ describe('GameSessionService contracts used by Expo', () => {
     const noWinnerReveal = service.revealAnswer(session.id);
 
     expect(noWinnerReveal.players[0]).toMatchObject({
-      score: 6,
+      score: 4,
       stats: { correctAnswers: 2 },
     });
   });
@@ -148,7 +148,7 @@ describe('GameSessionService contracts used by Expo', () => {
 
     await service.nextRound(session.id);
     const reveal = service.revealAnswer(session.id, 'player_1');
-    expect(reveal.results.pointsAwarded).toBe(4);
+    expect(reveal.results.pointsAwarded).toBe(2);
     expect(PowerCardService.getPlayerInventory('player_1', session.id)).toEqual({});
   });
 
@@ -159,7 +159,7 @@ describe('GameSessionService contracts used by Expo', () => {
     await service.nextRound(session.id);
 
     const reveal = service.revealAnswer(session.id, 'player_1');
-    expect(reveal.results.pointsAwarded).toBe(4);
+    expect(reveal.results.pointsAwarded).toBe(2);
     expect(reveal.results.powerCardEffect.cardName).toBe('DOUBLE PLATINUM');
     expect(service.getStatus(session.id).session.doublePlatinumActive).toBe(false);
   });
@@ -609,10 +609,67 @@ describe('GameSessionService contracts used by Expo', () => {
           sourcePlayerId: 'player_1',
           cardType: 'COPYRIGHTS',
           targetPlayerId: 'player_2',
-          payload: { lastAwardedPoints: 1 },
+          payload: { lastAwardedPoints: 0 },
         }),
-      ).toMatchObject({ success: true, event: { deduction: 0 } });
+      ).toMatchObject({ success: true, event: { deduction: 0, noEffect: true } });
       expect(live.players[1].score).toBe(3);
+    });
+
+    test('COPYRIGHTS roba TODOS los puntos de la última ronda', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      const live = service.sessions.get(session.id);
+      live.players[1].score = 3;
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'COPYRIGHTS',
+          targetPlayerId: 'player_2',
+          payload: { lastAwardedPoints: 2 },
+        }),
+      ).toMatchObject({ success: true, event: { deduction: 2 } });
+      expect(live.players[1].score).toBe(1);
+    });
+
+    test('ROYALTIES no hace nada si el current player es el líder', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      const live = service.sessions.get(session.id);
+      live.players[0].score = 5;
+      live.players[1].score = 3;
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'ROYALTIES',
+        }),
+      ).toMatchObject({
+        success: true,
+        event: { noEffect: true, reason: 'SOURCE_IS_LEADER' },
+      });
+      expect(live.players[0].score).toBe(5);
+      expect(live.players[1].score).toBe(3);
+    });
+
+    test('ROYALTIES roba 1 pt al líder cuando el portador no lo es', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      const live = service.sessions.get(session.id);
+      live.players[0].score = 2;
+      live.players[1].score = 5;
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'ROYALTIES',
+        }),
+      ).toMatchObject({ success: true, event: { leaderId: 'player_2', amount: 1 } });
+      expect(live.players[0].score).toBe(3);
+      expect(live.players[1].score).toBe(4);
     });
   });
 });
