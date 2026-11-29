@@ -13,8 +13,8 @@ function shuffle(cards, rng) {
   return deck;
 }
 
-function createDeck(rng = Math.random) {
-  return shuffle(BACKSTAGE_DECK, rng);
+function createDeck(rng = Math.random, allowedCards = BACKSTAGE_DECK) {
+  return shuffle(allowedCards, rng);
 }
 
 function isBackstagePosition(position, interval = BACKSTAGE_INTERVAL) {
@@ -40,11 +40,12 @@ function crossedBackstages(from, to, interval = BACKSTAGE_INTERVAL) {
 }
 
 /**
- * Draws the first card without replacement. Reshuffles when empty and avoids
- * repeating the last drawn card when the fresh deck allows it.
+ * Draws the first card without replacement. Reshuffles when empty (from the
+ * same allowed pool) and avoids repeating the last drawn card when the fresh
+ * deck allows it.
  */
-function drawCard(deck, lastCard = null, rng = Math.random) {
-  const remaining = Array.isArray(deck) && deck.length > 0 ? [...deck] : createDeck(rng);
+function drawCard(deck, lastCard = null, rng = Math.random, allowedCards = BACKSTAGE_DECK) {
+  const remaining = Array.isArray(deck) && deck.length > 0 ? [...deck] : createDeck(rng, allowedCards);
   let card = remaining.shift();
 
   if (card === lastCard) {

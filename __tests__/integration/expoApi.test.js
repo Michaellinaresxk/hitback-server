@@ -87,7 +87,7 @@ describe('Expo HTTP contract', () => {
       type: 'song',
       question: 'Name the track',
       answer: 'Contract Track',
-      points: 2,
+      points: 1,
       hints: [],
       icon: 'music',
     }));
@@ -160,10 +160,10 @@ describe('Expo HTTP contract', () => {
       .set(auth(token))
       .send({ winnerId: 'player_1' });
     expect(reveal.status).toBe(200);
-    expect(reveal.body.results.pointsAwarded).toBe(6);
+    expect(reveal.body.results.pointsAwarded).toBe(4);
     expect(reveal.body.results.backstage).toBeNull();
     expect(reveal.body.session.backstageDeck).toBeUndefined();
-    expect(reveal.body.players[0].score).toBe(6);
+    expect(reveal.body.players[0].score).toBe(4);
   });
 
   test('requires a matching session capability for game and private Power Card state', async () => {
@@ -332,7 +332,7 @@ describe('Expo HTTP contract', () => {
   test('settles modifiers atomically before deciding game over and returns canonical scores', async () => {
     const created = await request(app)
       .post('/api/v2/game/session')
-      .send(sessionConfig(['Ada', 'Lin'], { targetScore: 2 }));
+      .send(sessionConfig(['Ada', 'Lin'], { targetScore: 3 }));
     const id = created.body.session.id;
     const token = created.body.capabilityToken;
     const session = gameSessionRouter.gameService.sessions.get(id);
@@ -354,7 +354,9 @@ describe('Expo HTTP contract', () => {
       });
 
     expect(belowTarget.status).toBe(200);
+    // Alliance ya no reparte 50/50: el ganador conserva sus puntos y el aliado suma +1.
     expect(belowTarget.body.players[0].score).toBe(1);
+    expect(belowTarget.body.players[1].score).toBe(1);
     expect(belowTarget.body.players[0].boardPosition).toBe(20);
     expect(belowTarget.body.results.gameOver).not.toBe(true);
 
@@ -380,7 +382,7 @@ describe('Expo HTTP contract', () => {
         scoreModifiers: { bSidePlayerId: 'player_1' },
       });
     expect(finalSettlement.status).toBe(200);
-    expect(finalSettlement.body.players[0].score).toBe(4);
+    expect(finalSettlement.body.players[0].score).toBe(3);
     expect(finalSettlement.body.results.gameOver).toBe(true);
 
     const finishedRound = await request(app)

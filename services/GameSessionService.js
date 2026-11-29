@@ -21,11 +21,20 @@ const {
   drawCard,
   isBackstagePosition,
 } = require('./BackstageDeck');
-const { BACKSTAGE_INTERVAL } = require('../constants/backstage');
+const { BACKSTAGE_INTERVAL, BACKSTAGE_DECK } = require('../constants/backstage');
 const { BSIDE_LOSS_THRESHOLD } = require('../constants/lossStreak');
 const crypto = require('crypto');
 
 const PLAY_MODES = new Set(['physical', 'digital']);
+
+// Cartas que necesitan un compañero además del portador. Con menos de 3
+// jugadores no se reparten ni se pueden aplicar.
+const PARTNER_REQUIRED_CARDS = ['FEATURING', 'DUEL', 'ALLIANCE'];
+
+const backstagePoolFor = (playerCount) =>
+  playerCount < 3
+    ? BACKSTAGE_DECK.filter((card) => !PARTNER_REQUIRED_CARDS.includes(card))
+    : BACKSTAGE_DECK;
 
 class GameSessionService {
   constructor({
@@ -238,7 +247,10 @@ class GameSessionService {
     session.players.forEach((player) => {
       player.effects = player.effects || {};
       const freeze = activeEffects.find(
-        (e) => e.type === 'FREEZE' && (e.targetPlayerIds || []).includes(player.id),
+        (e) =>
+          e.type === 'FREEZE' &&
+          (e.targetPlayerIds || []).includes(player.id) &&
+          (!e.activeFromRound || e.activeFromRound <= (session.round || 0)),
       );
       const inDuel = Boolean(activeDuel && (activeDuel.targetPlayerIds || []).includes(player.id));
       const frozenByDuel = Boolean(activeDuel && !inDuel);
@@ -451,7 +463,10 @@ class GameSessionService {
       processedIdempotencyKeys: {},
       ...(playMode === 'digital'
         ? {
-            backstageDeck: createDeck(this.backstageRng),
+            backstageDeck: createDeck(
+              this.backstageRng,
+              backstagePoolFor(playerList.length),
+            ),
             lastBackstageCard: null,
             backstageCard: null,
           }
@@ -818,14 +833,15 @@ class GameSessionService {
     // target score. Validation above ensures no partial settlement is possible.
     const settledModifiers = [];
     if (winnerId && scoreModifiers.alliancePartnerId) {
-      const share = Math.floor(results.pointsAwarded / 2);
-      const winner = session.players.find((player) => player.id === winnerId);
+      // ReactionCardRules: pacto mutuo, ambos ganan 1 pt si cualquiera acierta.
+      // El ganador ya recibió sus puntos por la respuesta; el partner recibe +1.
       const partner = session.players.find(
         (player) => player.id === scoreModifiers.alliancePartnerId,
       );
-      winner.score = Math.max(0, winner.score - share);
-      partner.score += share;
-      settledModifiers.push({ type: 'ALLIANCE', playerId: partner.id, points: share });
+      if (partner) {
+        partner.score += 1;
+        settledModifiers.push({ type: 'ALLIANCE', playerId: partner.id, points: 1 });
+      }
     }
 
     if (winnerId && scoreModifiers.featuringPartnerId) {
@@ -916,6 +932,7 @@ class GameSessionService {
           session.backstageDeck,
           session.lastBackstageCard,
           this.backstageRng,
+          backstagePoolFor(session.players.length),
         );
         session.backstageDeck = deck;
         session.lastBackstageCard = card;
@@ -1077,7 +1094,6 @@ class GameSessionService {
 
     // Algunas cartas necesitan otro jugador además del portador. Con menos de
     // 3 jugadores no hay compañero válido: rechazar antes de mutar el estado.
-    const PARTNER_REQUIRED_CARDS = ['FEATURING', 'DUEL', 'ALLIANCE'];
     if (PARTNER_REQUIRED_CARDS.includes(cardType) && session.players.length < 3) {
       return {
         success: false,
@@ -1117,18 +1133,20 @@ class GameSessionService {
 
     switch (cardType) {
       case 'MUTE': {
-        if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
-        const existing = (session.activeEffects || []).find((e) => e.status === 'active' && e.type === 'FREEZE' && e.sourceCard === 'MUTE' && (e.targetPlayerIds || []).includes(targetPlayerId));
+        // La carta se obtiene en el backstage: el silenciado es el portador
+        // (current player), no un oponente elegido. Rige en la ronda siguiente.
+        const holderId = sourcePlayerId;
+        const existing = (session.activeEffects || []).find((e) => e.status === 'active' && e.type === 'FREEZE' && e.sourceCard === 'MUTE' && (e.targetPlayerIds || []).includes(holderId));
         if (existing) {
           existing.status = 'expired';
-          resultData = { action: 'unfrozen', targetPlayerId };
+          resultData = { action: 'unfrozen', targetPlayerId: holderId };
         } else {
           session.activeEffects.push({
             id: effectId, type: 'FREEZE', sourceCard: 'MUTE', sourcePlayerId,
-            targetPlayerIds: [targetPlayerId], roundsLeft: 1, createdAtRound: round,
+            targetPlayerIds: [holderId], roundsLeft: 1, createdAtRound: round,
             activeFromRound, status: 'active',
           });
-          resultData = { action: 'frozen', targetPlayerId, roundsLeft: 1 };
+          resultData = { action: 'frozen', targetPlayerId: holderId, roundsLeft: 1 };
         }
         break;
       }
@@ -1185,17 +1203,23 @@ class GameSessionService {
         const p1Has = this._getPlayerAlliance(session, sourcePlayerId);
         const p2Has = this._getPlayerAlliance(session, p2);
         if (p1Has || p2Has) return { success: false, error: 'Uno de los jugadores ya tiene alianza activa', statusCode: 400 };
+        // La alianza rige en la próxima ronda: el contador se reduce al avanzar.
         session.alliances.push({
           id: `all_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-          player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 3, createdAtRound: round, status: 'active',
+          player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 2, createdAtRound: round, status: 'active',
         });
-        resultData = { player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 3 };
+        resultData = { player1Id: sourcePlayerId, player2Id: p2, roundsLeft: 2 };
         break;
       }
       case 'ROYALTIES': {
         const maxScore = Math.max(...session.players.map((p) => p.score));
-        const leaders = session.players.filter((p) => p.score === maxScore && p.id !== sourcePlayerId).map((p) => p.id);
-        if (leaders.length === 0) return { success: false, error: 'No hay líder válido para ROYALTIES', statusCode: 400 };
+        // Si el current player es el líder (o empata en el primer puesto),
+        // la carta no tiene efecto: no se roba puntos a sí mismo.
+        if (source.score === maxScore) {
+          resultData = { noEffect: true, reason: 'SOURCE_IS_LEADER', holderId: sourcePlayerId };
+          break;
+        }
+        const leaders = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
         const leaderId = this._stablePick(leaders, `${session.id}:${round}:ROYALTIES:${sourcePlayerId}`);
         const leader = this._getPlayer(session, leaderId);
         leader.score = Math.max(0, leader.score - 1);
@@ -1206,8 +1230,13 @@ class GameSessionService {
       case 'COPYRIGHTS': {
         if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
         const points = Math.max(0, Number(payload.lastAwardedPoints) || 0);
-        const deduction = Math.floor(points / 2);
-        if (deduction <= 0) return { success: false, error: 'No hay puntos para deducir', statusCode: 400 };
+        // Roba TODOS los puntos que se llevó el ganador de la última ronda.
+        // Sin ronda previa con puntos, la carta no hace nada (sin aviso rojo).
+        const deduction = points;
+        if (deduction === 0) {
+          resultData = { targetPlayerId, deduction: 0, sourcePoints: points, noEffect: true };
+          break;
+        }
         const target = this._getPlayer(session, targetPlayerId);
         target.score = Math.max(0, target.score - deduction);
         resultData = { targetPlayerId, deduction, sourcePoints: points };
@@ -1226,10 +1255,10 @@ class GameSessionService {
         break;
       }
       case 'MANAGEMENT_FEE': {
-        if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
-        const target = this._getPlayer(session, targetPlayerId);
-        target.score = Math.max(0, target.score - 1);
-        resultData = { targetPlayerId, delta: -1 };
+        // Es un cargo al artista que obtiene la carta, no a otra banda.
+        // No se elige objetivo: se ignora un targetPlayerId heredado.
+        source.score = Math.max(0, source.score - 1);
+        resultData = { holderId: sourcePlayerId, delta: -1 };
         break;
       }
       case 'CHARITY_SHOW': {
@@ -1237,10 +1266,17 @@ class GameSessionService {
         const leaderIds = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
         const leaderId = this._stablePick(leaderIds, `${session.id}:${round}:CHARITY_LEADER:${sourcePlayerId}`);
         const leader = this._getPlayer(session, leaderId);
-        if (!leader || leader.score <= 0) return { success: false, error: 'No hay líder con puntos para donar', statusCode: 400 };
+        // Sin efecto silencioso: el modal/cliente lo explica, no es un error.
+        if (!leader || leader.score <= 0) {
+          resultData = { noEffect: true, reason: 'LEADER_NO_POINTS' };
+          break;
+        }
         const minScore = Math.min(...session.players.map((p) => p.score));
         const recipients = session.players.filter((p) => p.score === minScore && p.id !== leaderId).map((p) => p.id);
-        if (recipients.length === 0) return { success: false, error: 'No hay destinatario válido', statusCode: 400 };
+        if (recipients.length === 0) {
+          resultData = { noEffect: true, reason: 'NO_RECIPIENT' };
+          break;
+        }
         const recipientId = this._stablePick(recipients, `${session.id}:${round}:CHARITY_RECIPIENT:${sourcePlayerId}`);
         const recipient = this._getPlayer(session, recipientId);
         leader.score = Math.max(0, leader.score - 1);
@@ -1459,6 +1495,9 @@ class GameSessionService {
       this._advanceRoundState(session);
     }
     session.round++;
+    // El avance ya cambió de ronda: recalcular estados derivados para que el
+    // cliente vea las cartas que empiezan a regir justo en esta ronda.
+    this._syncDerivedPlayerEffects(session);
 
     const filters = {
       genre: this._getRandomFromArray(session.config.genres),
