@@ -116,10 +116,10 @@ No cambia el contrato HTTP. Se mantiene:
 ## Implementation plan
 
 - [x] UX: ocultar tab bar en ruta `game` (Expo).
-- [ ] Expo setup: fijar `playMode='digital'` y ocultar selector Vinilo.
-- [ ] Expo: revisar picker/manual Vinilo no visible en flujo MVP.
-- [ ] i18n: ajustar copy de setup si aplica.
-- [ ] Tests/tsc/locales.
+- [x] Expo setup: fijar `playMode='digital'` y ocultar selector Vinilo.
+- [x] Expo: revisar picker/manual Vinilo no visible en flujo MVP (sin selector; flujo digital mantiene backstage).
+- [x] i18n: se reutiliza copy existente de Streaming (sin cambios de keys).
+- [x] Tests/tsc/locales (tsc + tour-locales).
 - [ ] Docs/spec actualizadas con resultado de verificación.
 
 ## Risks and unresolved decisions
@@ -135,6 +135,6 @@ No cambia el contrato HTTP. Se mantiene:
 | --- | --- | --- |
 | `cd server && npm test -- --runInBand __tests__/services/BackstageDeck.test.js __tests__/services/GameSessionService.test.js __tests__/integration/expoApi.test.js` | ✅ | 34 tests passed (regresión previa) |
 | `cd server && npm test -- --runInBand` | ✅ | 8 suites, 114 tests passed (regresión previa) |
-| `cd hitback && npx tsc --noEmit` | ⏳ | ejecutar tras cambios de setup |
-| `cd hitback && npm run test:tour-locales` | ⏳ | ejecutar tras cambios de setup/i18n |
+| `cd hitback && npx tsc --noEmit` | ✅ | pasa tras nav + setup MVP |
+| `cd hitback && npm run test:tour-locales` | ✅ | 3 passed |
 | Manual iOS/Android digital-only | ⏳ | pendiente |
