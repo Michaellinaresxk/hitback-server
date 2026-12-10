@@ -130,6 +130,79 @@ class TrackService {
     return this.usedTrackIdsBySession.get(sessionId);
   }
 
+  _normalizeGenre(genre) {
+    if (!genre) return null;
+    const g = String(genre).toUpperCase().trim();
+    const aliases = {
+      'HIPHOP': 'HIP_HOP',
+      'HIP-HOP': 'HIP_HOP',
+      'RNB': 'R&B',
+      'R_AND_B': 'R&B',
+      'R AND B': 'R&B',
+      'HEAVY METAL': 'METAL',
+      'HARD ROCK': 'METAL',
+      'GLAM METAL': 'METAL',
+      'GLAM METAL BALLAD': 'METAL',
+      'REGUETON': 'REGGAETON',
+    };
+    return aliases[g] || g;
+  }
+
+  _genreMatches(trackGenre, requestedGenre) {
+    if (!requestedGenre || requestedGenre === 'ANY') return true;
+    const req = this._normalizeGenre(requestedGenre);
+    const track = this._normalizeGenre(trackGenre);
+    if (!track) return false;
+    if (track === req) return true;
+
+    // Compatibilidad: "Mix Latino" puede venir como LATIN e incluir subgéneros latinos.
+    const latinFamily = new Set(['LATIN', 'BACHATA', 'REGGAETON', 'MERENGUE', 'SALSA', 'CUMBIA']);
+    if (req === 'LATIN' && latinFamily.has(track)) return true;
+    return false;
+  }
+
+  _decadeMatches(trackDecade, requestedDecade) {
+    if (!requestedDecade || requestedDecade === 'ANY') return true;
+    return String(trackDecade) === String(requestedDecade);
+  }
+
+  _requestedGenres(filters = {}) {
+    const raw = Array.isArray(filters.genres) && filters.genres.length > 0
+      ? filters.genres
+      : (filters.genre ? [filters.genre] : []);
+    const list = raw.filter((g) => g && g !== 'ANY');
+    return [...new Set(list)];
+  }
+
+  _requestedDecades(filters = {}) {
+    const raw = Array.isArray(filters.decades) && filters.decades.length > 0
+      ? filters.decades
+      : (filters.decade ? [filters.decade] : []);
+    const list = raw.filter((d) => d && d !== 'ANY');
+    return [...new Set(list)];
+  }
+
+  _matchesFilters(track, filters = {}) {
+    if (filters.difficulty && filters.difficulty !== 'ANY') {
+      if (!track.difficulty || track.difficulty.toLowerCase() !== String(filters.difficulty).toLowerCase()) {
+        return false;
+      }
+    }
+
+    const reqGenres = this._requestedGenres(filters);
+    if (reqGenres.length > 0) {
+      const ok = reqGenres.some((g) => this._genreMatches(track.genre, g));
+      if (!ok) return false;
+    }
+
+    const reqDecades = this._requestedDecades(filters);
+    if (reqDecades.length > 0) {
+      const ok = reqDecades.some((d) => this._decadeMatches(track.decade, d));
+      if (!ok) return false;
+    }
+    return true;
+  }
+
   // ═══════════════════════════════════════════════════════════
   // MÉTODOS EXISTENTES (SIN CAMBIOS)
   // ═══════════════════════════════════════════════════════════
@@ -207,79 +280,87 @@ class TrackService {
 
   /**
    * 🎲 OBTENER TRACK ALEATORIO CON FILTROS (MÉTODO PRINCIPAL)
-   * ✅ MODIFICADO: Ahora excluye tracks ya usados
-   * 🔄 NUEVO: Busca en Deezer cuando se queda sin tracks
-   * @param {Object} filters - { difficulty, genre, decade }
+   * ✅ Excluye tracks ya usados
+   * ✅ NO hace fallback cruzado: si se pide género/década, se respeta siempre
+   * @param {Object} filters - { difficulty, genre, decade, sessionId }
    */
   async getRandomTrack(filters = {}) {
     const sessionId = filters.sessionId || 'default';
     const usedTrackIds = this._getUsedTrackIds(sessionId);
-    console.log(`\n🎲 Buscando track con filtros:`, filters);
+    const requestedGenres = this._requestedGenres(filters);
+    const requestedDecades = this._requestedDecades(filters);
+    const hasGenre = requestedGenres.length > 0;
+    const hasDecade = requestedDecades.length > 0;
+    const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    const genreForFetch = hasGenre ? pickRandom(requestedGenres) : null;
+    const decadeForFetch = hasDecade ? pickRandom(requestedDecades) : null;
+    console.log(`\n🎲 Buscando track con filtros:`, { ...filters, requestedGenres, requestedDecades });
 
-    let pool = [...this.tracks];
-    const originalSize = pool.length;
+    const buildFilteredPool = (excludeUsed = true) => {
+      return this.tracks.filter((t) => {
+        if (excludeUsed && usedTrackIds.has(t.id)) return false;
+        return this._matchesFilters(t, filters);
+      });
+    };
 
-    // ✅ NUEVO: Filtro 0 - Excluir tracks ya usados
-    pool = pool.filter(t => !usedTrackIds.has(t.id));
-    console.log(`   ├─ Excluyendo usados: ${pool.length}/${originalSize} disponibles`);
+    // Pool real (sin considerar usados) para saber si existe contenido para el filtro
+    const totalMatchingPool = buildFilteredPool(false);
+    let pool = buildFilteredPool(true);
+    console.log(`   ├─ Coinciden filtro: ${totalMatchingPool.length} (sin usar: ${pool.length})`);
 
-    // 🔄 NUEVO: Si ya usamos todos los tracks, buscar más en Deezer
-    if (pool.length === 0) {
-      console.log(`⚠️ Todos los tracks usados. Buscando más en Deezer...`);
-      await this.fetchMoreTracksFromDeezer(filters.genre, filters.decade);
-      // Después de agregar de Deezer, volver a construir pool
-      pool = [...this.tracks];
-      pool = pool.filter(t => !usedTrackIds.has(t.id));
-      console.log(`   ✅ Tracks nuevos disponibles: ${pool.length}`);
+    // Si no hay sin usar pero sí existe contenido del filtro, resetear usados y reintentar
+    if (pool.length === 0 && totalMatchingPool.length > 0) {
+      console.log(`⚠️ Sin tracks sin usar para el filtro. Buscando más en Deezer antes de repetir...`);
+      if (genreForFetch || decadeForFetch) {
+        await this.fetchMoreTracksFromDeezer(genreForFetch, decadeForFetch);
+      }
 
-      // Si aún así no hay tracks, resetear
-      if (pool.length === 0) {
-        console.log(`⚠️ Sin tracks disponibles incluso desde Deezer. Reseteando...`);
-        this.resetUsedTracks(sessionId);
-        pool = [...this.tracks];
+      const afterFetchTotal = buildFilteredPool(false);
+      pool = buildFilteredPool(true);
+      console.log(`   ├─ Tras Deezer: ${afterFetchTotal.length} (sin usar: ${pool.length})`);
+
+      if (pool.length === 0 && afterFetchTotal.length > 0) {
+        console.log(`🔄 Repitiendo pool del mismo filtro (sin cruzar género/década)...`);
+        // Reset selectivo: liberar solo IDs que pertenecen al pool filtrado
+        for (const track of afterFetchTotal) {
+          usedTrackIds.delete(track.id);
+        }
+        pool = buildFilteredPool(true);
       }
     }
 
-    // Filtro 1: Dificultad
-    if (filters.difficulty && filters.difficulty !== 'ANY') {
-      const diffLower = filters.difficulty.toLowerCase();
-      pool = pool.filter(t =>
-        t.difficulty && t.difficulty.toLowerCase() === diffLower
-      );
-      console.log(`   ├─ Dificultad "${filters.difficulty}": ${pool.length} tracks`);
+    // Si no existe contenido para ese filtro, intentar Deezer una vez (solo si hay filtro específico)
+    if (pool.length === 0 && totalMatchingPool.length === 0 && (hasGenre || hasDecade)) {
+      console.log(`⚠️ No hay tracks locales para el filtro. Buscando en Deezer...`);
+      if (genreForFetch || decadeForFetch) {
+        await this.fetchMoreTracksFromDeezer(genreForFetch, decadeForFetch);
+      }
+      pool = buildFilteredPool(true);
+      const totalAfterFetch = buildFilteredPool(false);
+      console.log(`   ├─ Tras Deezer: ${totalAfterFetch.length} (sin usar: ${pool.length})`);
+      if (pool.length === 0 && totalAfterFetch.length > 0) {
+        for (const track of totalAfterFetch) usedTrackIds.delete(track.id);
+        pool = buildFilteredPool(true);
+      }
     }
 
-    // Filtro 2: Género
-    if (filters.genre && filters.genre !== 'ANY') {
-      const genreUpper = filters.genre.toUpperCase();
-      pool = pool.filter(t =>
-        t.genre && t.genre.toUpperCase() === genreUpper
-      );
-      console.log(`   ├─ Género "${filters.genre}": ${pool.length} tracks`);
+    // Si no hay filtros específicos y se agotó todo, mantener comportamiento de reset global
+    if (pool.length === 0 && !hasGenre && !hasDecade) {
+      console.log(`⚠️ Sin tracks disponibles (sin filtros). Reseteando pool global...`);
+      this.resetUsedTracks(sessionId);
+      pool = buildFilteredPool(true);
     }
 
-    // Filtro 3: Década
-    if (filters.decade && filters.decade !== 'ANY') {
-      pool = pool.filter(t => t.decade === filters.decade);
-      console.log(`   └─ Década "${filters.decade}": ${pool.length} tracks`);
-    }
-
-    // Si no hay resultados después de filtros, usar fallback
+    // Sin coincidencias: NO hacer fallback cruzado cuando hay género/década
     if (pool.length === 0) {
-      console.log(`⚠️ Sin coincidencias exactas (0/${originalSize}), usando fallback...`);
-      return this.getFallbackTrack(filters, sessionId);
+      console.log(`❌ Sin tracks para el filtro solicitado (sin fallback cruzado).`, filters);
+      return null;
     }
 
-    // Selección aleatoria
-    const randomIndex = Math.floor(Math.random() * pool.length);
-    const selected = pool[randomIndex];
-
-    // ✅ NUEVO: Marcar como usado ANTES de retornar
+    const selected = pool[Math.floor(Math.random() * pool.length)];
     this.markTrackAsUsed(selected.id, sessionId);
-
-    console.log(`✅ Seleccionado: "${selected.title}" - ${selected.artist}`);
-    console.log(`   Pool: ${pool.length}/${originalSize} tracks\n`);
-
+    console.log(`✅ Seleccionado: "${selected.title}" - ${selected.artist} [${selected.genre}/${selected.decade}]`);
+    console.log(`   Pool: ${pool.length} tracks disponibles para el filtro\n`);
     return selected;
   }
 
@@ -293,51 +374,40 @@ class TrackService {
    */
   getFallbackTrack(filters, sessionId = filters.sessionId || 'default') {
     const usedTrackIds = this._getUsedTrackIds(sessionId);
-    // Intento 1: Solo dificultad (excluyendo usados)
-    if (filters.difficulty && filters.difficulty !== 'ANY') {
-      const pool = this.tracks.filter(t =>
-        t.difficulty &&
-        t.difficulty.toLowerCase() === filters.difficulty.toLowerCase() &&
-        !usedTrackIds.has(t.id)
-      );
+    const requestedGenres = this._requestedGenres(filters);
+    const requestedDecades = this._requestedDecades(filters);
+    const hasGenre = requestedGenres.length > 0;
+    const hasDecade = requestedDecades.length > 0;
+
+    // Con filtros de género/década: NO cruzar a otros géneros/décadas.
+    if (hasGenre || hasDecade) {
+      const pool = this.tracks.filter((t) => !usedTrackIds.has(t.id) && this._matchesFilters(t, filters));
       if (pool.length > 0) {
-        console.log(`   Fallback 1 (solo dificultad): ${pool.length} tracks`);
         const selected = pool[Math.floor(Math.random() * pool.length)];
         this.markTrackAsUsed(selected.id, sessionId);
         return selected;
       }
-    }
-
-    // Intento 2: Solo género (excluyendo usados)
-    if (filters.genre && filters.genre !== 'ANY') {
-      const pool = this.tracks.filter(t =>
-        t.genre &&
-        t.genre.toUpperCase() === filters.genre.toUpperCase() &&
-        !usedTrackIds.has(t.id)
-      );
-      if (pool.length > 0) {
-        console.log(`   Fallback 2 (solo género): ${pool.length} tracks`);
-        const selected = pool[Math.floor(Math.random() * pool.length)];
+      const totalPool = this.tracks.filter((t) => this._matchesFilters(t, filters));
+      if (totalPool.length > 0) {
+        for (const track of totalPool) usedTrackIds.delete(track.id);
+        const selected = totalPool[Math.floor(Math.random() * totalPool.length)];
         this.markTrackAsUsed(selected.id, sessionId);
         return selected;
       }
+      return null;
     }
 
-    // Intento 3: Cualquier track NO usado
-    const availableTracks = this.tracks.filter(t => !usedTrackIds.has(t.id));
-
+    // Sin filtros específicos: fallback global
+    const availableTracks = this.tracks.filter((t) => !usedTrackIds.has(t.id));
     if (availableTracks.length > 0) {
-      console.log(`   Fallback 3: Track aleatorio de ${availableTracks.length} disponibles`);
       const selected = availableTracks[Math.floor(Math.random() * availableTracks.length)];
       this.markTrackAsUsed(selected.id, sessionId);
       return selected;
     }
 
-    // Último recurso: Resetear y usar cualquiera
-    console.log(`⚠️ No quedan tracks disponibles. Reseteando...`);
     this.resetUsedTracks(sessionId);
-    const selected = this.tracks[Math.floor(Math.random() * this.tracks.length)];
-    this.markTrackAsUsed(selected.id, sessionId);
+    const selected = this.tracks[Math.floor(Math.random() * this.tracks.length)] || null;
+    if (selected) this.markTrackAsUsed(selected.id, sessionId);
     return selected;
   }
 
