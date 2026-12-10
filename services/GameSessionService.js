@@ -29,7 +29,7 @@ const PLAY_MODES = new Set(['physical', 'digital']);
 
 // Cartas que necesitan un compañero además del portador. Con menos de 3
 // jugadores no se reparten ni se pueden aplicar.
-const PARTNER_REQUIRED_CARDS = ['FEATURING', 'DUEL', 'ALLIANCE'];
+const PARTNER_REQUIRED_CARDS = ['FEATURING', 'DUEL', 'ALLIANCE', 'RECORD_DEAL'];
 
 const backstagePoolFor = (playerCount) =>
   playerCount < 3
@@ -281,6 +281,14 @@ class GameSessionService {
       );
       player.effects.featuringPartnerId = featuring ? featuring.targetPlayerIds?.[0] || null : null;
 
+      const recordDeal = activeEffects.find(
+        (e) => e.type === 'RECORD_DEAL' && e.status === 'active' && e.sourcePlayerId === player.id,
+      );
+      player.effects.recordDealSignedId = recordDeal ? recordDeal.targetPlayerIds?.[0] || null : null;
+      player.effects.recordDealRoundsLeft = recordDeal
+        ? Math.max(0, Number(recordDeal.roundsLeft) || 0)
+        : 0;
+
       player.effects.lossStreak = Math.max(0, Number(player.effects.lossStreak) || 0);
       player.effects.bSideActive = Boolean(player.effects.bSideActive);
       // alliance membership is derived from session.alliances, not stored on player
@@ -338,13 +346,13 @@ class GameSessionService {
     (session.activeEffects || []).forEach((effect) => {
       if (effect.status !== 'active') return;
       // FEATURING persiste hasta consumirse en el reveal; no se toca aquí.
-      if (!['FREEZE', 'STOP_BLAST', 'DUEL'].includes(effect.type)) return;
+      if (!['FREEZE', 'STOP_BLAST', 'DUEL', 'RECORD_DEAL'].includes(effect.type)) return;
       // Una carta entregada entre rondas (backstage de Streaming) empieza a
       // regir en la ronda siguiente; no se consume en este avance. Así sus
       // efectos están activos cuando se revela esa ronda.
       const startsAt = Number(effect.activeFromRound ?? effect.createdAtRound ?? 0);
       if (startsAt > session.round) return;
-      if (effect.type === 'FREEZE') {
+      if (effect.type === 'FREEZE' || effect.type === 'RECORD_DEAL') {
         effect.roundsLeft = Math.max(0, (Number(effect.roundsLeft) || 0) - 1);
         if (effect.roundsLeft <= 0) effect.status = 'expired';
       } else {
@@ -864,6 +872,31 @@ class GameSessionService {
       settledModifiers.push({ type: 'B_SIDE', playerId: player.id, points: 1 });
     }
 
+    // RECORD_DEAL: unidireccional. Si acierta el jugador firmado (target),
+    // el dueño (source) recibe los mismos puntos. Dura 2 rondas, no se consume.
+    if (winnerId) {
+      const recordDeals = (session.activeEffects || []).filter(
+        (e) =>
+          e.type === 'RECORD_DEAL' &&
+          e.status === 'active' &&
+          (e.targetPlayerIds || []).includes(winnerId) &&
+          (!e.activeFromRound || e.activeFromRound <= (session.round || 0)),
+      );
+      recordDeals.forEach((deal) => {
+        const owner = session.players.find((player) => player.id === deal.sourcePlayerId);
+        if (owner && results.pointsAwarded > 0) {
+          owner.score += results.pointsAwarded;
+          settledModifiers.push({
+            type: 'RECORD_DEAL',
+            playerId: owner.id,
+            sourcePlayerId: deal.sourcePlayerId,
+            signedPlayerId: winnerId,
+            points: results.pointsAwarded,
+          });
+        }
+      });
+    }
+
     // Consume featuring effect if used
     if (winnerId && canonicalModifiers.featuringPartnerId) {
       const featuring = (session.activeEffects || []).find(
@@ -1194,6 +1227,19 @@ class GameSessionService {
           targetPlayerIds: [targetPlayerId], roundsLeft: 99, createdAtRound: round, status: 'active',
         });
         resultData = { featuringPlayerId: sourcePlayerId, partnerId: targetPlayerId };
+        break;
+      }
+      case 'RECORD_DEAL': {
+        if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
+        if (targetPlayerId === sourcePlayerId) return { success: false, error: 'No puedes firmarte a ti mismo', statusCode: 400 };
+        const existing = (session.activeEffects || []).find((e) => e.status === 'active' && e.type === 'RECORD_DEAL' && e.sourcePlayerId === sourcePlayerId);
+        if (existing) return { success: false, error: 'Ya tienes un RECORD_DEAL activo', statusCode: 400 };
+        session.activeEffects.push({
+          id: effectId, type: 'RECORD_DEAL', sourceCard: 'RECORD_DEAL', sourcePlayerId,
+          targetPlayerIds: [targetPlayerId], roundsLeft: 2, createdAtRound: round,
+          activeFromRound, status: 'active',
+        });
+        resultData = { ownerId: sourcePlayerId, signedPlayerId: targetPlayerId, roundsLeft: 2 };
         break;
       }
       case 'ALLIANCE': {
@@ -1844,7 +1890,6 @@ class GameSessionService {
     const tileTypes = new Set([
       'concert',
       'festival',
-      'record_deal',
       'rival_band',
       'sold_out',
     ]);

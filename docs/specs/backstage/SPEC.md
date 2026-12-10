@@ -87,6 +87,7 @@ BACKSTAGE_DECK = [
   'ARTIST_HOLD',
   'STOP_BLAST',
   'CHARITY_SHOW',
+  'RECORD_DEAL',
 ];
 ```
 
@@ -121,7 +122,7 @@ Expo lee el intervalo de `session.config.backstageInterval`; no tiene copia prop
 | `POST /session/:id/round`  | Digital: borra `backstageCard` sin usar                                                                                      | Sin cambios                                                           | —                                                             |
 | `GET /session/:id`         | —                                                                                                                            | Incluye `config` y `backstageCard`; **no** incluye el mazo            | —                                                             |
 
-Las cartas de selección previa (FEATURING, ALLIANCE, DUEL) borran `backstageCard` cuando el backend confirma el comando, no al abrir su modal.
+Las cartas de selección previa (FEATURING, RECORD_DEAL, ALLIANCE, DUEL) borran `backstageCard` cuando el backend confirma el comando, no al abrir su modal.
 
 ## Cambios por capa
 
@@ -145,7 +146,7 @@ Las cartas de selección previa (FEATURING, ALLIANCE, DUEL) borran `backstageCar
 - `game.tsx` / `useGameFlow.ts`: tras el landing de la ciudad, si `results.backstage` existe muestra el modal y lanza el flujo de la carta con el jugador como origen (reutiliza `handleReactionCard`).
 - `ReactionCardPickerModal` / scoreboard: el botón del picker manual solo aparece en Vinilo; el aviso "A 1 acierto" solo en Streaming.
 - `TourLandingModal.tsx` / vista de ruta: 🎟️ en las casillas de backstage (solo Streaming).
-- `i18n/locales/{es,en,pl}`: nombres de los modos, 12 escenas, textos de UI.
+- `i18n/locales/{es,en,pl}`: nombres de los modos, escenas por carta (13), textos de UI.
 - `constants/worldTour.ts`: `TILE_MECHANICS.festival` pasa a `null`.
 
 ## Criterios de aceptación
@@ -169,7 +170,7 @@ Las cartas de selección previa (FEATURING, ALLIANCE, DUEL) borran `backstageCar
 - [ ] `applyReactionCard` con otra carta u otro jugador responde `400` y no crea ningún efecto.
 - [ ] "Descartar" o pasar a la siguiente ronda elimina la carta sin aplicarla.
 - [ ] El mazo nunca aparece en ninguna respuesta.
-- [ ] Doce robos seguidos dan las doce cartas sin repetir; al rebarajar, la primera no repite la última.
+- [ ] Trece robos seguidos dan las trece cartas sin repetir; al rebarajar, la primera no repite la última.
 - [ ] Si la app se cierra tras el reveal, al recuperar la sesión vuelve a ofrecer la carta en juego.
 - [ ] El picker manual no aparece.
 

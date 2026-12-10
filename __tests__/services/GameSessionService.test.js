@@ -671,5 +671,100 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(live.players[0].score).toBe(3);
       expect(live.players[1].score).toBe(4);
     });
+
+    test('RECORD_DEAL da al dueño el 100% de los puntos del firmado durante 2 rondas (unidireccional)', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id); // round 1
+
+      const applied = service.applyReactionCard(session.id, {
+        sourcePlayerId: 'player_1',
+        cardType: 'RECORD_DEAL',
+        targetPlayerId: 'player_2',
+      });
+      expect(applied).toMatchObject({
+        success: true,
+        event: { cardType: 'RECORD_DEAL', ownerId: 'player_1', signedPlayerId: 'player_2', roundsLeft: 2 },
+      });
+
+      const live = service.sessions.get(session.id);
+      expect(live.activeEffects[0]).toMatchObject({
+        type: 'RECORD_DEAL',
+        sourcePlayerId: 'player_1',
+        targetPlayerIds: ['player_2'],
+        roundsLeft: 2,
+        status: 'active',
+      });
+
+      // Ronda 1: acierta el firmado -> el dueño recibe los mismos puntos (1 pt base).
+      const reveal1 = service.revealAnswer(session.id, 'player_2');
+      expect(reveal1.success).toBe(true);
+      expect(reveal1.results.pointsAwarded).toBe(1);
+      const ownerAfter1 = reveal1.players.find((p) => p.id === 'player_1');
+      const signedAfter1 = reveal1.players.find((p) => p.id === 'player_2');
+      expect(ownerAfter1.score).toBe(1);
+      expect(signedAfter1.score).toBe(1);
+      expect(reveal1.results.scoreModifiers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: 'RECORD_DEAL', playerId: 'player_1', signedPlayerId: 'player_2', points: 1 }),
+        ]),
+      );
+      // No se consume: sigue activo.
+      expect(live.activeEffects[0].status).toBe('active');
+
+      // Ronda 2: sigue activo y vuelve a pagar.
+      await service.nextRound(session.id); // advance from round 1
+      expect(live.activeEffects[0]).toMatchObject({ status: 'active', roundsLeft: 1 });
+      const reveal2 = service.revealAnswer(session.id, 'player_2');
+      const ownerAfter2 = reveal2.players.find((p) => p.id === 'player_1');
+      expect(ownerAfter2.score).toBe(2); // +1 otra vez
+
+      // Ronda 3: ya expiró (duró 2 rondas).
+      await service.nextRound(session.id); // advance from round 2
+      expect(live.activeEffects[0]).toMatchObject({ status: 'expired', roundsLeft: 0 });
+      const reveal3 = service.revealAnswer(session.id, 'player_2');
+      const ownerAfter3 = reveal3.players.find((p) => p.id === 'player_1');
+      const signedAfter3 = reveal3.players.find((p) => p.id === 'player_2');
+      expect(ownerAfter3.score).toBe(2); // sin bonus extra
+      expect(signedAfter3.score).toBe(3);
+    });
+
+    test('RECORD_DEAL es unidireccional y valida jugadores/duplicados', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'RECORD_DEAL',
+          targetPlayerId: 'player_1',
+        }),
+      ).toMatchObject({ success: false, statusCode: 400 });
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'RECORD_DEAL',
+          targetPlayerId: 'player_2',
+        }).success,
+      ).toBe(true);
+
+      expect(
+        service.applyReactionCard(session.id, {
+          sourcePlayerId: 'player_1',
+          cardType: 'RECORD_DEAL',
+          targetPlayerId: 'player_3',
+        }),
+      ).toMatchObject({ success: false, statusCode: 400 });
+
+      // Si acierta el dueño (no el firmado), no hay bonus.
+      const reveal = service.revealAnswer(session.id, 'player_1');
+      const owner = reveal.players.find((p) => p.id === 'player_1');
+      const signed = reveal.players.find((p) => p.id === 'player_2');
+      expect(owner.score).toBe(1); // solo sus puntos
+      expect(signed.score).toBe(0);
+      expect(reveal.results.scoreModifiers).toEqual([]);
+    });
   });
 });
