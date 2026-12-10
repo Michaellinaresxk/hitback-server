@@ -1545,9 +1545,20 @@ class GameSessionService {
     // cliente vea las cartas que empiezan a regir justo en esta ronda.
     this._syncDerivedPlayerEffects(session);
 
+    const normalizeFilterList = (arr) => {
+      const list = Array.isArray(arr) ? arr.filter(Boolean) : [];
+      if (list.length === 0 || list.includes('ANY')) return ['ANY'];
+      return list;
+    };
+
+    const genres = normalizeFilterList(session.config.genres);
+    const decades = normalizeFilterList(session.config.decades);
     const filters = {
-      genre: this._getRandomFromArray(session.config.genres),
-      decade: this._getRandomFromArray(session.config.decades),
+      genres,
+      decades,
+      // Compat: singular
+      genre: this._getRandomFromArray(genres),
+      decade: this._getRandomFromArray(decades),
       difficulty: session.config.difficulty,
     };
 
@@ -1598,7 +1609,15 @@ class GameSessionService {
     }
 
     if (!track) {
-      return { success: false, error: 'No hay tracks disponibles' };
+      const genreLabel = Array.isArray(session.config?.genres) && !session.config.genres.includes('ANY')
+        ? session.config.genres.join(', ')
+        : null;
+      return {
+        success: false,
+        error: genreLabel
+          ? `No hay tracks disponibles para el género seleccionado (${genreLabel}).`
+          : 'No hay tracks disponibles',
+      };
     }
 
     if (!audioUrl) {

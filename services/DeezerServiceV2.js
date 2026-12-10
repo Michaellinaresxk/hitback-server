@@ -54,22 +54,27 @@ class DeezerServiceV2 {
    */
   mapGenreToDeezer(genre) {
     const genreMap = {
-      'ROCK': ['rock', 'alternative', 'metal', 'punk'],
+      'ROCK': ['rock', 'alternative rock', 'classic rock'],
       'POP': ['pop', 'electropop', 'synthpop'],
-      'LATIN': ['latino', 'reggaeton', 'salsa', 'bachata', 'cumbia'],
+      'LATIN': ['latino', 'latin pop', 'salsa'],
+      'BACHATA': ['bachata', 'bachata romantica'],
       'REGGAETON': ['reggaeton', 'urban latino'],
+      'MERENGUE': ['merengue', 'merengue dominicano'],
+      'SALSA': ['salsa'],
       'ELECTRONIC': ['electro', 'house', 'techno', 'edm', 'dance'],
-      'HIP_HOP': ['rap', 'hip-hop', 'trap', 'r&b'],
+      'HIP_HOP': ['rap', 'hip-hop', 'trap'],
+      'R&B': ['r&b', 'soul'],
       'JAZZ': ['jazz', 'blues', 'soul'],
       'CLASSICAL': ['classical', 'orchestra'],
       'COUNTRY': ['country', 'folk'],
       'INDIE': ['indie', 'alternative'],
-      'METAL': ['metal', 'hard rock', 'metalcore'],
+      'METAL': ['metal', 'heavy metal', 'hard rock'],
       'CUMBIA': ['cumbia', 'cumbia villera'],
       'REGGAE': ['reggae', 'ska', 'dub']
     };
 
-    return genreMap[genre] || [genre.toLowerCase()];
+    const key = String(genre || '').toUpperCase().trim();
+    return genreMap[key] || [String(genre || '').toLowerCase()];
   }
 
   /**
@@ -111,7 +116,8 @@ class DeezerServiceV2 {
 
       if (genre) {
         const deezerGenres = this.mapGenreToDeezer(genre);
-        query = `genre:"${deezerGenres[0]}"`;
+        // Búsqueda por texto: más confiable para géneros específicos (bachata/reggaeton/merengue/metal)
+        query = deezerGenres[0];
       }
 
       // Si no hay género, buscar tracks populares generales
