@@ -14,6 +14,7 @@ const BACKSTAGE_DECK = Object.freeze([
   'ARTIST_HOLD',
   'STOP_BLAST',
   'CHARITY_SHOW',
+  'RECORD_DEAL',
 ]);
 
 module.exports = {
