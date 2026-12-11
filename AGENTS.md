@@ -12,6 +12,16 @@
 - Ejecuta `npm run migrate:sessions` antes de usar la API de sesiones en un entorno con snapshots. El router serializa mutaciones dentro de un proceso; hasta contar con bloqueo transaccional entre réplicas, despliega una sola instancia.
 - Target de victoria actual: Expo envía `SCORE_TO_WIN = 22` como `targetScore`; backend usa 22 de default y conserva overrides explícitos.
 
+## Git workflow (obligatorio)
+
+- **Nunca** hacer commit ni push directo a `master` o `main`.
+- Antes de empezar cualquier tarea, crear y cambiar a una rama:
+  - `git checkout -b feature/<task-corta>` (ej. `feature/fix-session-cors`)
+- Hacer commits y push solo en esa rama: `git push -u origin feature/<task-corta>`.
+- Integrar a `master` solo vía PR/revisión (no push directo).
+- Si al iniciar una tarea el repo está en `master`, detenerse y crear la rama primero.
+- Hook local recomendado: `.git/hooks/pre-push` bloqueando push a `master`/`main`.
+
 ## Antes de implementar
 
 - Localiza una spec aprobada en `../specs/<feature>/SPEC.md`. Si no existe, crea un borrador desde `../specs/templates/FEATURE_SPEC.template.md`; pide confirmación antes de fijar reglas de producto, scoring, persistencia, sesión o seguridad.
