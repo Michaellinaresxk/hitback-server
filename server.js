@@ -54,20 +54,40 @@ app.use(helmet({
   crossOriginEmbedderPolicy: false,
 }));
 
+const isDev = process.env.NODE_ENV !== 'production';
+const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
 app.use(cors({
-  origin: [
-    'http://localhost:*',
-    'https://localhost:*',
-    'exp://*',
-    /.*\.exp\.direct.*/,
-    /.*\.expo\.dev.*/,
-    'http://192.168.1.10:*',
-    'file://',
-    null
-  ],
+  origin(origin, callback) {
+    // Native apps / curl / server-to-server (no Origin header)
+    if (!origin) return callback(null, true);
+
+    // Explicit allowlist from env
+    if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    // Dev-friendly: allow localhost, LAN IPs, and Expo origins
+    if (isDev) {
+      const devAllowed =
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+        /^https?:\/\/192\.168\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+        /^https?:\/\/10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+        /^https?:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+        /^exp:\/\//.test(origin) ||
+        /^https?:\/\/.*\.exp\.direct(:\d+)?$/.test(origin) ||
+        /^https?:\/\/.*\.expo\.dev$/.test(origin);
+      if (devAllowed) return callback(null, true);
+    }
+
+    return callback(new Error(`CORS blocked for origin: ${origin}`));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+  allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
 

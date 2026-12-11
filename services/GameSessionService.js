@@ -1137,19 +1137,21 @@ class GameSessionService {
     }
 
     const isDigital = session.config?.playMode === 'digital';
+    let consumesPendingBackstage = false;
     if (isDigital) {
       const pending = session.backstageCard;
-      if (
-        !pending ||
-        pending.playerId !== sourcePlayerId ||
-        pending.cardType !== cardType
-      ) {
-        return {
-          success: false,
-          error: 'No hay carta de backstage para ese jugador',
-          statusCode: 400,
-        };
+      if (pending) {
+        // If there is a pending backstage card, only that exact card can be used now.
+        if (pending.playerId !== sourcePlayerId || pending.cardType !== cardType) {
+          return {
+            success: false,
+            error: 'No hay carta de backstage para ese jugador',
+            statusCode: 400,
+          };
+        }
+        consumesPendingBackstage = true;
       }
+      // No pending backstage card: allow board/flow-triggered reaction cards.
     }
 
     const round = session.round || 0;
@@ -1274,18 +1276,41 @@ class GameSessionService {
         break;
       }
       case 'COPYRIGHTS': {
-        if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
-        const points = Math.max(0, Number(payload.lastAwardedPoints) || 0);
-        // Roba TODOS los puntos que se llevó el ganador de la última ronda.
-        // Sin ronda previa con puntos, la carta no hace nada (sin aviso rojo).
+        // Automático: roba los puntos al ganador de la ronda anterior.
+        // Si el cliente envía targetPlayerId/payload, se respetan (compatibilidad),
+        // pero la fuente de verdad por defecto es el historial del servidor.
+        const lastScoredRound = [...(session.history || [])]
+          .reverse()
+          .find((entry) => entry && entry.winner && Number(entry.pointsAwarded) > 0);
+
+        const resolvedTargetId = targetPlayerId || lastScoredRound?.winner || null;
+        const points = Math.max(
+          0,
+          Number(lastScoredRound?.pointsAwarded ?? payload.lastAwardedPoints) || 0,
+        );
         const deduction = points;
-        if (deduction === 0) {
-          resultData = { targetPlayerId, deduction: 0, sourcePoints: points, noEffect: true };
+
+        if (!resolvedTargetId || deduction === 0) {
+          resultData = {
+            targetPlayerId: resolvedTargetId,
+            deduction: 0,
+            sourcePoints: points,
+            noEffect: true,
+          };
           break;
         }
-        const target = this._getPlayer(session, targetPlayerId);
+
+        const target = this._getPlayer(session, resolvedTargetId);
+        if (!target) {
+          return { success: false, error: 'Jugador objetivo no encontrado', statusCode: 400 };
+        }
         target.score = Math.max(0, target.score - deduction);
-        resultData = { targetPlayerId, deduction, sourcePoints: points };
+        resultData = {
+          targetPlayerId: resolvedTargetId,
+          targetName: target.name,
+          deduction,
+          sourcePoints: points,
+        };
         break;
       }
       case 'SOLD_OUT': {
@@ -1335,7 +1360,7 @@ class GameSessionService {
     }
 
     this._syncDerivedPlayerEffects(session);
-    if (isDigital) session.backstageCard = null;
+    if (consumesPendingBackstage) session.backstageCard = null;
     event = { ...event, ...resultData, effectId };
     this._pushEvent(session, event);
 
