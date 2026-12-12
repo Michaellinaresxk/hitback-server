@@ -599,16 +599,27 @@ class GameSessionService {
       }
     }
 
-    const legacyModifiers = {};
     for (const key of modifierKeys) {
-      if (scoreModifiers[key] && canonicalModifiers[key] && scoreModifiers[key] !== canonicalModifiers[key]) {
-        return { success: false, error: `Modificador ${key} no coincide con el estado canónico`, statusCode: 400 };
+      if (
+        scoreModifiers[key] &&
+        canonicalModifiers[key] &&
+        scoreModifiers[key] !== canonicalModifiers[key]
+      ) {
+        return {
+          success: false,
+          error: `Modificador ${key} no coincide con el estado canónico`,
+          statusCode: 400,
+        };
       }
       if (scoreModifiers[key] && !canonicalModifiers[key]) {
-        legacyModifiers[key] = scoreModifiers[key]; // backward compat
+        // Ignore non-canonical client modifiers (backend is source of truth).
+        console.warn(
+          `⚠️ Ignoring non-canonical reveal modifier ${key}=${scoreModifiers[key]} for session ${sessionId}`,
+        );
       }
     }
-    scoreModifiers = { ...canonicalModifiers, ...legacyModifiers };
+    // Only server-derived canonical modifiers affect scoring.
+    scoreModifiers = { ...canonicalModifiers };
 
     const round = session.currentRound;
     const answer = round._answer;
