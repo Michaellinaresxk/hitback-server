@@ -451,6 +451,28 @@ router.post('/session/:id/alliances/:allianceId/dissolve', async (req, res) => {
 });
 
 /**
+ * POST /api/v2/game/session/:id/finalize
+ * Finalize a session canonically (timer expiry / manual). Idempotent.
+ */
+router.post('/session/:id/finalize', async (req, res) => {
+  try {
+    const result = await persistMutation(req.params.id, () =>
+      gameService.finalizeSession(req.params.id, {
+        reason: req.body?.reason,
+      }),
+    );
+    const status = result.success
+      ? 200
+      : result.error === 'Sesión no encontrada'
+        ? 404
+        : 400;
+    res.status(status).json(result);
+  } catch (error) {
+    sendRouteError(res, '❌ Error finalizando sesión:', error);
+  }
+});
+
+/**
  * POST /api/v2/game/session/:id/score-settlement
  * Atomically apply non-round score adjustments and return canonical players.
  */

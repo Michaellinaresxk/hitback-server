@@ -1858,6 +1858,66 @@ class GameSessionService {
     return { success: true, active: true };
   }
 
+  finalizeSession(sessionId, options = {}) {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return { success: false, error: 'Sesión no encontrada' };
+    }
+
+    const reason = options.reason || 'manual';
+
+    if (session.status === 'finished') {
+      return {
+        success: true,
+        session: this._sanitizeSession(session),
+        alreadyFinished: true,
+      };
+    }
+
+    if (session.status !== 'playing' && session.status !== 'created') {
+      return { success: false, error: 'Sesión no activa' };
+    }
+
+    // Canonical winner: score/board winner if present, otherwise leader on time expiry/manual finish.
+    let winner = this._checkWinner(session);
+    if (!winner && session.players.length > 0) {
+      const [leader] = [...session.players].sort(
+        (left, right) =>
+          right.score - left.score || right.boardPosition - left.boardPosition,
+      );
+      winner = {
+        id: leader.id,
+        name: leader.name,
+        score: leader.score,
+        boardPosition: leader.boardPosition,
+        stats: leader.stats,
+        gameOver: true,
+        isCandidate: false,
+      };
+    }
+
+    session.status = 'finished';
+    session.endedAt = new Date().toISOString();
+    session.endReason = reason;
+    session.winner = winner;
+
+    // Stop timer state canonically.
+    if (session.timer) {
+      session.timer.isPaused = true;
+      session.timer.pausedAt = session.endedAt;
+      session.timer.remainingMs = 0;
+    }
+    session.timeRemaining = 0;
+
+    return {
+      success: true,
+      session: this._sanitizeSession(session),
+      gameOver: true,
+      gameWinner: winner,
+      reason,
+    };
+  }
+
   getStatus(sessionId) {
     const session = this.sessions.get(sessionId);
 
