@@ -338,6 +338,15 @@ describe('Expo HTTP contract', () => {
     const session = gameSessionRouter.gameService.sessions.get(id);
     session.players[0].score = 0;
     session.players[0].boardPosition = 19;
+    // Canonical alliance must exist server-side (client modifiers are not trusted).
+    session.alliances.push({
+      id: 'all_test_1',
+      player1Id: 'player_1',
+      player2Id: 'player_2',
+      roundsLeft: 2,
+      createdAtRound: 0,
+      status: 'active',
+    });
     await request(app)
       .post(`/api/v2/game/session/${id}/start`)
       .set(auth(token));
@@ -373,6 +382,10 @@ describe('Expo HTTP contract', () => {
     expect(invalidSettlement.status).toBe(400);
     expect(session.players[1].score).toBe(1);
     expect(session.currentRound).not.toBeNull();
+
+    // B-SIDE must be active server-side (client modifier hint is not trusted).
+    session.players[0].effects = session.players[0].effects || {};
+    session.players[0].effects.bSideActive = true;
 
     const finalSettlement = await request(app)
       .post(`/api/v2/game/session/${id}/reveal`)
