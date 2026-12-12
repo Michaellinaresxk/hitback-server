@@ -180,14 +180,23 @@ class GameSessionService {
 
   captureSession(sessionId) {
     const session = this.sessions.get(sessionId);
-    return session ? JSON.parse(JSON.stringify(session)) : null;
+    if (!session) return null;
+    const snapshot = JSON.parse(JSON.stringify(session));
+    // Include in-memory power-card state so rollback is atomic with session snapshot.
+    snapshot.powerCardState = PowerCardService.exportSessionState(sessionId);
+    return snapshot;
   }
 
   restoreSession(sessionId, snapshot) {
     if (snapshot) {
-      this._normalizeSession(snapshot);
-      this.sessions.set(sessionId, snapshot);
-      if (snapshot.powerCardState) PowerCardService.importSessionState(sessionId, snapshot.powerCardState);
+      const { powerCardState, ...sessionData } = snapshot;
+      this._normalizeSession(sessionData);
+      this.sessions.set(sessionId, sessionData);
+      if (powerCardState) {
+        PowerCardService.importSessionState(sessionId, powerCardState);
+      } else {
+        PowerCardService.clearSessionData(sessionId);
+      }
     } else {
       this.sessions.delete(sessionId);
       PowerCardService.clearSessionData(sessionId);
@@ -1151,18 +1160,22 @@ class GameSessionService {
     let consumesPendingBackstage = false;
     if (isDigital) {
       const pending = session.backstageCard;
-      if (pending) {
-        // If there is a pending backstage card, only that exact card can be used now.
-        if (pending.playerId !== sourcePlayerId || pending.cardType !== cardType) {
-          return {
-            success: false,
-            error: 'No hay carta de backstage para ese jugador',
-            statusCode: 400,
-          };
-        }
-        consumesPendingBackstage = true;
+      if (!pending) {
+        return {
+          success: false,
+          error: 'No hay carta de backstage pendiente',
+          statusCode: 400,
+        };
       }
-      // No pending backstage card: allow board/flow-triggered reaction cards.
+      // Only the exact pending backstage card can be used now.
+      if (pending.playerId !== sourcePlayerId || pending.cardType !== cardType) {
+        return {
+          success: false,
+          error: 'No hay carta de backstage para ese jugador',
+          statusCode: 400,
+        };
+      }
+      consumesPendingBackstage = true;
     }
 
     const round = session.round || 0;
