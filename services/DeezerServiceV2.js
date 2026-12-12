@@ -56,6 +56,7 @@ class DeezerServiceV2 {
     const genreMap = {
       'ROCK': ['rock', 'alternative rock', 'classic rock'],
       'POP': ['pop', 'electropop', 'synthpop'],
+      'DISCO': ['disco', 'funk', 'dance pop'],
       'LATIN': ['latino', 'latin pop', 'salsa'],
       'BACHATA': ['bachata', 'bachata romantica'],
       'REGGAETON': ['reggaeton', 'urban latino'],

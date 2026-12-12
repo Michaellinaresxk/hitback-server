@@ -19,7 +19,7 @@ class QRService {
     this.QR_PREFIX = 'HITBACK';
     this.VALID_CARD_TYPES = ['song', 'artist', 'decade', 'lyrics', 'challenge'];
     this.VALID_DIFFICULTIES = ['easy', 'medium', 'hard', 'expert', 'any'];
-    this.VALID_GENRES = ['rock', 'pop', 'reggaeton', 'hip_hop', 'electronic', 'r&b', 'country', 'jazz', 'any'];
+    this.VALID_GENRES = ['rock', 'pop', 'disco', 'reggaeton', 'hip_hop', 'electronic', 'r&b', 'country', 'jazz', 'any'];
     this.VALID_DECADES = ['1960s', '1970s', '1980s', '1990s', '2000s', '2010s', '2020s', 'any'];
   }
 
