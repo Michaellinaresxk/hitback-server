@@ -1314,12 +1314,13 @@ class GameSessionService {
         );
         const deduction = points;
 
-        if (!resolvedTargetId || deduction === 0) {
+        if (!resolvedTargetId || deduction === 0 || resolvedTargetId === sourcePlayerId) {
           resultData = {
             targetPlayerId: resolvedTargetId,
             deduction: 0,
             sourcePoints: points,
             noEffect: true,
+            ...(resolvedTargetId === sourcePlayerId ? { reason: 'SELF_TARGET' } : {}),
           };
           break;
         }
