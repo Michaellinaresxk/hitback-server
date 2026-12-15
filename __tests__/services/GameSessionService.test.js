@@ -767,4 +767,68 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(reveal.results.scoreModifiers).toEqual([]);
     });
   });
+
+  describe('awards endgame', () => {
+    test('calcula awards al finalizar y expone contadores mínimos', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
+      service.startGame(session.id);
+
+      // Ronda 1: Ada acierta y apuesta token
+      await service.nextRound(session.id);
+      service.placeBet(session.id, 'player_1', 2);
+      service.revealAnswer(session.id, 'player_1'); // +1 base +2 token = 3
+
+      // Ronda 2: Lin acierta
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, 'player_2'); // +1
+
+      // aplicar una carta que genera robo/recibido
+      // ROYALTIES: player_3 roba al líder (Ada)
+      // Necesitamos inyectar pending/allow apply in physical mode: applyReactionCard works in physical too
+      const rc = service.applyReactionCard(session.id, {
+        sourcePlayerId: 'player_3',
+        cardType: 'ROYALTIES',
+      });
+      expect(rc.success).toBe(true);
+
+      const finalized = service.finalizeSession(session.id, { reason: 'manual' });
+      expect(finalized.success).toBe(true);
+      expect(Array.isArray(finalized.awards)).toBe(true);
+      expect(finalized.awards).toHaveLength(3);
+
+      const ids = finalized.awards.map((a) => a.playerId).sort();
+      expect(ids).toEqual(['player_1', 'player_2', 'player_3']);
+      // no repetidos salvo fallback
+      const nonFallback = finalized.awards.filter((a) => a.awardId !== 'METRO_MUSICIAN').map((a) => a.awardId);
+      expect(new Set(nonFallback).size).toBe(nonFallback.length);
+
+      const s = service.sessions.get(session.id);
+      const ada = s.players.find((p) => p.id === 'player_1');
+      const lin = s.players.find((p) => p.id === 'player_2');
+      const nia = s.players.find((p) => p.id === 'player_3');
+
+      expect(ada.stats.tokensBet).toBe(2);
+      expect(ada.stats.betPointsWon).toBe(2);
+      expect(ada.stats.maxRoundPoints).toBeGreaterThanOrEqual(3);
+      expect(lin.stats.correctAnswers).toBe(1);
+      // ROYALTIES: nia robó 1 a Ada
+      expect(nia.stats.pointsStolenByMe).toBe(1);
+      expect(ada.stats.pointsStolenFromMe).toBe(1);
+      expect(ada.stats.pointsLostTotal).toBeGreaterThanOrEqual(1);
+      expect(nia.stats.cardsUsed.ROYALTIES).toBe(1);
+      // awards persistidos en sesión
+      expect(s.awards).toEqual(finalized.awards);
+    });
+
+    test('finalize recalcula awards para sesiones finished antiguas sin awards', () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin'] });
+      service.startGame(session.id);
+      session.status = 'finished';
+      session.awards = []; // simula sesión vieja
+      const res = service.finalizeSession(session.id, { reason: 'manual' });
+      expect(res.success).toBe(true);
+      expect(res.session.awards).toHaveLength(2);
+      expect(res.session.awards.every((a) => a.awardId && a.playerId)).toBe(true);
+    });
+  });
 });

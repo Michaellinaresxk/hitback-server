@@ -24,6 +24,7 @@ const {
 const { BACKSTAGE_INTERVAL, BACKSTAGE_DECK } = require('../constants/backstage');
 const { BSIDE_LOSS_THRESHOLD } = require('../constants/lossStreak');
 const crypto = require('crypto');
+const { assignAwards } = require('./awards/assignAwards');
 
 const PLAY_MODES = new Set(['physical', 'digital']);
 
@@ -66,6 +67,7 @@ class GameSessionService {
       ? session.processedIdempotencyKeys
       : {};
     session.doublePlatinumActive = Boolean(session.doublePlatinumActive);
+    session.awards = Array.isArray(session.awards) ? session.awards : [];
     session.config = session.config && typeof session.config === 'object' ? session.config : {};
     session.config.playMode = PLAY_MODES.has(session.config.playMode)
       ? session.config.playMode
@@ -115,6 +117,22 @@ class GameSessionService {
         combosCompleted: 0,
         powerCardsUsed: 0,
         totalComboStreak: 0,
+        tokensBet: 0,
+        betPointsWon: 0,
+        betPointsLost: 0,
+        maxRoundPoints: 0,
+        pointsLostTotal: 0,
+        pointsStolenByMe: 0,
+        pointsStolenFromMe: 0,
+        roundsFrozen: 0,
+        duelsWon: 0,
+        rankAtHalf: null,
+        wasFirstAtSomePoint: false,
+        cardsUsed: {},
+        cardsReceived: {},
+        replayFailed: 0,
+        wonViaBSide: 0,
+        pointsGainedFromOthers: 0,
         ...(player.stats || {}),
       },
       effects: {
@@ -428,6 +446,22 @@ class GameSessionService {
         combosCompleted: 0,
         powerCardsUsed: 0,
         totalComboStreak: 0,
+        tokensBet: 0,
+        betPointsWon: 0,
+        betPointsLost: 0,
+        maxRoundPoints: 0,
+        pointsLostTotal: 0,
+        pointsStolenByMe: 0,
+        pointsStolenFromMe: 0,
+        roundsFrozen: 0,
+        duelsWon: 0,
+        rankAtHalf: null,
+        wasFirstAtSomePoint: false,
+        cardsUsed: {},
+        cardsReceived: {},
+        replayFailed: 0,
+        wonViaBSide: 0,
+        pointsGainedFromOthers: 0,
       },
       effects: {
         isFrozen: false,
@@ -478,6 +512,7 @@ class GameSessionService {
       activeEffects: [],
       doublePlatinumActive: false,
       processedIdempotencyKeys: {},
+      awards: [],
       ...(playMode === 'digital'
         ? {
             backstageDeck: createDeck(
@@ -674,6 +709,7 @@ class GameSessionService {
         // ✅ CORREGIDO: Registrar token ganado
         if (tokenBonus > 0) {
           winner.stats.tokensWon += tokenBonus;
+          winner.stats.betPointsWon = (winner.stats.betPointsWon || 0) + tokenBonus;
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -786,6 +822,7 @@ class GameSessionService {
         };
         results.pointsAwarded = totalPoints;
         results.tokenBonus = tokenBonus;
+        winner.stats.maxRoundPoints = Math.max(winner.stats.maxRoundPoints || 0, totalPoints);
 
         // ═══════════════════════════════════════════════════════════
         // ⚠️ IMPORTANTE: Resetear streak de los jugadores que NO ganaron
@@ -806,6 +843,7 @@ class GameSessionService {
             const playerBet = round.bets[player.id];
             if (playerBet && playerBet.tokenValue > 0) {
               player.stats.tokensLost += playerBet.tokenValue;
+              player.stats.betPointsLost = (player.stats.betPointsLost || 0) + playerBet.tokenValue;
             }
           }
         });
@@ -828,6 +866,7 @@ class GameSessionService {
         const playerBet = round.bets[player.id];
         if (playerBet && playerBet.tokenValue > 0) {
           player.stats.tokensLost += playerBet.tokenValue;
+          player.stats.betPointsLost = (player.stats.betPointsLost || 0) + playerBet.tokenValue;
         }
       });
     }
@@ -868,6 +907,7 @@ class GameSessionService {
       );
       if (partner) {
         partner.score += 1;
+        partner.stats.pointsGainedFromOthers = (partner.stats.pointsGainedFromOthers || 0) + 1;
         settledModifiers.push({ type: 'ALLIANCE', playerId: partner.id, points: 1 });
       }
     }
@@ -877,6 +917,7 @@ class GameSessionService {
         (player) => player.id === scoreModifiers.featuringPartnerId,
       );
       partner.score += results.pointsAwarded;
+      partner.stats.pointsGainedFromOthers = (partner.stats.pointsGainedFromOthers || 0) + (results.pointsAwarded || 0);
       settledModifiers.push({
         type: 'FEATURING',
         playerId: partner.id,
@@ -889,6 +930,11 @@ class GameSessionService {
         (item) => item.id === scoreModifiers.bSidePlayerId,
       );
       player.score += 1;
+      player.stats.wonViaBSide = (player.stats.wonViaBSide || 0) + 1;
+      player.stats.maxRoundPoints = Math.max(
+        player.stats.maxRoundPoints || 0,
+        (results.pointsAwarded || 0) + 1,
+      );
       settledModifiers.push({ type: 'B_SIDE', playerId: player.id, points: 1 });
     }
 
@@ -955,15 +1001,19 @@ class GameSessionService {
     results.scoreModifiers = settledModifiers;
     results.bSideActivatedPlayerIds = newlyActivatedBSide;
     this._syncDerivedPlayerEffects(session);
+    this._refreshAwardTracking(session);
 
     // Verificar ganador del juego
     const scoreToWin = session.config?.targetScore ?? 22;
     const gameWinner = this._checkWinner(session);
     if (gameWinner && gameWinner.gameOver) {
       session.status = 'finished';
+      this._refreshAwardTracking(session);
+      session.awards = this._buildAwards(session);
       results.gameOver = true;
       results.gameWinner = gameWinner;
       results.isCandidate = false;
+      results.awards = session.awards;
       console.log(`🏆 GAME OVER - ${gameWinner.name}`);
     } else {
       // Near-win warning (1 point away from target)
@@ -1086,6 +1136,13 @@ class GameSessionService {
       const player = session.players.find((item) => item.id === adjustment.playerId);
       const previousScore = player.score;
       player.score = Math.max(0, player.score + adjustment.delta);
+      const appliedDelta = player.score - previousScore;
+      if (appliedDelta < 0) {
+        player.stats.pointsLostTotal = (player.stats.pointsLostTotal || 0) + Math.abs(appliedDelta);
+      }
+      // Si el ajuste viene de un robo/copyright, el reason suele contenerlo.
+      // El tracking fino de stolen se hace en applyReactionCard; aquí solo cubrimos
+      // el caso de ajustes manuales/frontend para no perder pointsLostTotal.
       console.log(
         `🎴 ${adjustment.reason}: ${player.name} ${adjustment.delta > 0 ? '+' : ''}${adjustment.delta} (${previousScore} → ${player.score})`,
       );
@@ -1097,6 +1154,8 @@ class GameSessionService {
         reason: adjustment.reason,
       };
     });
+
+    this._refreshAwardTracking(session);
 
     return {
       success: true,
@@ -1118,6 +1177,36 @@ class GameSessionService {
     for (let i = 0; i < seedStr.length; i++) hash = ((hash << 5) - hash) + seedStr.charCodeAt(i) | 0;
     const idx = Math.abs(hash) % ids.length;
     return ids[idx];
+  }
+
+  _refreshAwardTracking(session) {
+    if (!session?.players?.length) return;
+    const maxScore = Math.max(...session.players.map((p) => p.score));
+    session.players.forEach((p) => {
+      if (p.score === maxScore) {
+        p.stats.wasFirstAtSomePoint = true;
+      }
+    });
+
+    if (session._rankAtHalfCaptured) return;
+    const limit = Number(session.config?.timeLimit) || 0;
+    if (!limit || !session.startedAt) return;
+    const elapsedSeconds = Math.max(
+      0,
+      Math.floor((Date.now() - Date.parse(session.startedAt)) / 1000),
+    );
+    if (elapsedSeconds >= limit / 2) {
+      const ranked = [...session.players].sort(
+        (a, b) => b.score - a.score || b.boardPosition - a.boardPosition,
+      );
+      ranked.forEach((p, idx) => {
+        const target = session.players.find((sp) => sp.id === p.id);
+        if (target && (target.stats.rankAtHalf === null || target.stats.rankAtHalf === undefined)) {
+          target.stats.rankAtHalf = idx + 1;
+        }
+      });
+      session._rankAtHalfCaptured = true;
+    }
   }
 
   _pushEvent(session, event) {
@@ -1190,6 +1279,18 @@ class GameSessionService {
       return (session.activeEffects || []).some((e) => e.status === 'active' && e.type === type && (!predicate || predicate(e)));
     };
 
+    // Stats de awards (mínimo) - se cuenta como "usada" solo si la aplicación llega al flujo de éxito.
+    const markUsed = () => {
+      source.stats.cardsUsed = source.stats.cardsUsed || {};
+      source.stats.cardsUsed[cardType] = (source.stats.cardsUsed[cardType] || 0) + 1;
+    };
+    const markReceived = (playerId, type = cardType) => {
+      const p = this._getPlayer(session, playerId);
+      if (!p) return;
+      p.stats.cardsReceived = p.stats.cardsReceived || {};
+      p.stats.cardsReceived[type] = (p.stats.cardsReceived[type] || 0) + 1;
+    };
+
     switch (cardType) {
       case 'MUTE': {
         // La carta se obtiene en el backstage: el silenciado es el portador
@@ -1205,6 +1306,8 @@ class GameSessionService {
             targetPlayerIds: [holderId], roundsLeft: 1, createdAtRound: round,
             activeFromRound, status: 'active',
           });
+          markReceived(holderId, 'MUTE');
+          source.stats.roundsFrozen = (source.stats.roundsFrozen || 0) + 1;
           resultData = { action: 'frozen', targetPlayerId: holderId, roundsLeft: 1 };
         }
         break;
@@ -1218,6 +1321,11 @@ class GameSessionService {
           targetPlayerIds: leaders, roundsLeft: 2, createdAtRound: round,
           activeFromRound, status: 'active',
         });
+        leaders.forEach((id) => {
+          markReceived(id, 'ARTIST_HOLD');
+          const p = this._getPlayer(session, id);
+          if (p) p.stats.roundsFrozen = (p.stats.roundsFrozen || 0) + 2;
+        });
         resultData = { targetPlayerIds: leaders, roundsLeft: 2 };
         break;
       }
@@ -1228,6 +1336,8 @@ class GameSessionService {
           targetPlayerIds: [sourcePlayerId], roundsLeft: 1, createdAtRound: round,
           activeFromRound, status: 'active',
         });
+        markReceived(sourcePlayerId, 'STOP_BLAST');
+        source.stats.roundsFrozen = (source.stats.roundsFrozen || 0) + 1;
         resultData = { holderId: sourcePlayerId };
         break;
       }
@@ -1294,8 +1404,14 @@ class GameSessionService {
         const leaders = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
         const leaderId = this._stablePick(leaders, `${session.id}:${round}:ROYALTIES:${sourcePlayerId}`);
         const leader = this._getPlayer(session, leaderId);
+        const stolen = Math.min(1, leader.score);
         leader.score = Math.max(0, leader.score - 1);
         source.score += 1;
+        if (stolen > 0) {
+          leader.stats.pointsLostTotal = (leader.stats.pointsLostTotal || 0) + stolen;
+          leader.stats.pointsStolenFromMe = (leader.stats.pointsStolenFromMe || 0) + stolen;
+          source.stats.pointsStolenByMe = (source.stats.pointsStolenByMe || 0) + stolen;
+        }
         resultData = { leaderId, holderId: sourcePlayerId, amount: 1, tiedLeaderIds: leaders };
         break;
       }
@@ -1329,7 +1445,13 @@ class GameSessionService {
         if (!target) {
           return { success: false, error: 'Jugador objetivo no encontrado', statusCode: 400 };
         }
+        const stolen = Math.min(deduction, target.score);
         target.score = Math.max(0, target.score - deduction);
+        if (stolen > 0) {
+          target.stats.pointsLostTotal = (target.stats.pointsLostTotal || 0) + stolen;
+          target.stats.pointsStolenFromMe = (target.stats.pointsStolenFromMe || 0) + stolen;
+          source.stats.pointsStolenByMe = (source.stats.pointsStolenByMe || 0) + stolen;
+        }
         resultData = {
           targetPlayerId: resolvedTargetId,
           targetName: target.name,
@@ -1340,6 +1462,7 @@ class GameSessionService {
       }
       case 'SOLD_OUT': {
         source.score += 1;
+        markReceived(sourcePlayerId, 'SOLD_OUT');
         resultData = { holderId: sourcePlayerId, delta: 1 };
         break;
       }
@@ -1347,6 +1470,8 @@ class GameSessionService {
         // El crítico va contra quien obtiene la carta: no se elige objetivo.
         // Se ignora un targetPlayerId heredado de clientes anteriores.
         source.score = Math.max(0, source.score - 1);
+        source.stats.pointsLostTotal = (source.stats.pointsLostTotal || 0) + 1;
+        markReceived(sourcePlayerId, 'BAD_REVIEW');
         resultData = { holderId: sourcePlayerId, delta: -1 };
         break;
       }
@@ -1354,6 +1479,8 @@ class GameSessionService {
         // Es un cargo al artista que obtiene la carta, no a otra banda.
         // No se elige objetivo: se ignora un targetPlayerId heredado.
         source.score = Math.max(0, source.score - 1);
+        source.stats.pointsLostTotal = (source.stats.pointsLostTotal || 0) + 1;
+        markReceived(sourcePlayerId, 'MANAGEMENT_FEE');
         resultData = { holderId: sourcePlayerId, delta: -1 };
         break;
       }
@@ -1376,6 +1503,7 @@ class GameSessionService {
         const recipientId = this._stablePick(recipients, `${session.id}:${round}:CHARITY_RECIPIENT:${sourcePlayerId}`);
         const recipient = this._getPlayer(session, recipientId);
         leader.score = Math.max(0, leader.score - 1);
+        leader.stats.pointsLostTotal = (leader.stats.pointsLostTotal || 0) + 1;
         recipient.score += 1;
         resultData = { leaderId, leaderName: leader.name, recipientId, recipientName: recipient.name, tiedLeaders: leaderIds.length, tiedRecipients: recipients.length };
         break;
@@ -1384,6 +1512,8 @@ class GameSessionService {
         return { success: false, error: `Reaction Card no soportada: ${cardType}`, statusCode: 400 };
     }
 
+    markUsed();
+    this._refreshAwardTracking(session);
     this._syncDerivedPlayerEffects(session);
     if (consumesPendingBackstage) session.backstageCard = null;
     event = { ...event, ...resultData, effectId };
@@ -1775,6 +1905,7 @@ class GameSessionService {
 
     player.availableTokens = player.availableTokens.filter((t) => t !== tokenValue);
     player.stats.tokensUsed.push(tokenValue);
+    player.stats.tokensBet = (player.stats.tokensBet || 0) + tokenValue;
 
     console.log(`   Tokens después: [${player.availableTokens.join(', ')}]`);
 
@@ -1821,9 +1952,12 @@ class GameSessionService {
 
     if (card.type === 'festival') {
       PowerCardService.removeCardFromInventory(playerId, cardId, sessionId);
+      player.stats.cardsUsed = player.stats.cardsUsed || {};
+      player.stats.cardsUsed['FESTIVAL'] = (player.stats.cardsUsed['FESTIVAL'] || 0) + 1;
       session.players.forEach((p) => {
         p.score += 1;
       });
+      this._refreshAwardTracking(session);
       const affected = session.players.map((p) => ({ id: p.id, name: p.name, score: p.score }));
       console.log(`🎪 FESTIVAL: +1 a todos (${session.players.length} jugadores)`);
       return {
@@ -1883,6 +2017,48 @@ class GameSessionService {
     return { success: true, active: true };
   }
 
+  _buildAwards(session) {
+    const ranked = [...session.players].sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.boardPosition - a.boardPosition ||
+        String(a.id).localeCompare(String(b.id)),
+    );
+    const rankById = new Map(ranked.map((p, i) => [p.id, i + 1]));
+    ranked.forEach((p) => {
+      if (p.stats.rankAtHalf === null || p.stats.rankAtHalf === undefined) {
+        p.stats.rankAtHalf = rankById.get(p.id);
+      }
+    });
+
+    const maxScore = Math.max(...session.players.map((p) => p.score), 0);
+    const stats = session.players.map((p) => ({
+      playerId: p.id,
+      finalPoints: p.score,
+      finalRank: rankById.get(p.id),
+      correctAnswers: p.stats.correctAnswers || 0,
+      combos: p.stats.combosCompleted || 0,
+      tokensBet: p.stats.tokensBet || 0,
+      betPointsWon: p.stats.betPointsWon || 0,
+      betPointsLost: p.stats.betPointsLost || 0,
+      maxRoundPoints: p.stats.maxRoundPoints || 0,
+      pointsLostTotal: p.stats.pointsLostTotal || 0,
+      pointsStolenByMe: p.stats.pointsStolenByMe || 0,
+      pointsStolenFromMe: p.stats.pointsStolenFromMe || 0,
+      roundsFrozen: p.stats.roundsFrozen || 0,
+      duelsWon: p.stats.duelsWon || 0,
+      rankAtHalf: p.stats.rankAtHalf || rankById.get(p.id),
+      wasFirstAtSomePoint: Boolean(p.stats.wasFirstAtSomePoint || p.score === maxScore),
+      cardsUsed: p.stats.cardsUsed || {},
+      cardsReceived: p.stats.cardsReceived || {},
+      replayFailed: p.stats.replayFailed || 0,
+      wonViaBSide: p.stats.wonViaBSide || 0,
+      pointsGainedFromOthers: p.stats.pointsGainedFromOthers || 0,
+    }));
+
+    return assignAwards(stats);
+  }
+
   finalizeSession(sessionId, options = {}) {
     const session = this.sessions.get(sessionId);
     if (!session) {
@@ -1892,6 +2068,9 @@ class GameSessionService {
     const reason = options.reason || 'manual';
 
     if (session.status === 'finished') {
+      if (!Array.isArray(session.awards) || session.awards.length === 0) {
+        session.awards = this._buildAwards(session);
+      }
       return {
         success: true,
         session: this._sanitizeSession(session),
@@ -1933,6 +2112,8 @@ class GameSessionService {
       session.timer.remainingMs = 0;
     }
     session.timeRemaining = 0;
+    this._refreshAwardTracking(session);
+    session.awards = this._buildAwards(session);
 
     return {
       success: true,
@@ -1940,6 +2121,7 @@ class GameSessionService {
       gameOver: true,
       gameWinner: winner,
       reason,
+      awards: session.awards,
     };
   }
 
