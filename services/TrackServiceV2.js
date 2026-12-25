@@ -68,7 +68,7 @@ class TrackServiceV2 {
    * @param {string} options.difficulty - Dificultad
    * @returns {Promise<Object>} - Track seleccionado
    */
-  async getRandomTrack({ sessionId, genre = null, decade = null, difficulty = null }) {
+  async getRandomTrack({ sessionId, genre = null, decade = null, difficulty = null, genres = null, decades = null }) {
     try {
       let track = null;
 
@@ -78,13 +78,15 @@ class TrackServiceV2 {
           sessionId,
           genre,
           decade,
-          difficulty
+          difficulty,
+          genres,
+          decades,
         });
 
         // Si no hay en BD, buscar en Deezer
         if (!track) {
           logger.info('📡 No hay tracks en BD, buscando en Deezer...');
-          track = await this.fetchAndCacheFromDeezer({ genre, decade });
+          track = await this.fetchAndCacheFromDeezer({ genre, decade, genres, decades, sessionId });
         }
 
         // Marcar como usado en BD
@@ -94,7 +96,7 @@ class TrackServiceV2 {
       }
       // 2. 🔄 FALLBACK: Si PostgreSQL no está disponible, usar memoria
       else {
-        track = await this.getRandomTrackFromMemory({ sessionId, genre, decade });
+        track = await this.getRandomTrackFromMemory({ sessionId, genre, decade, genres, decades });
       }
 
       return track;
@@ -111,7 +113,24 @@ class TrackServiceV2 {
    * @param {Object} options - Filtros
    * @returns {Promise<Object|null>} - Track o null si no hay
    */
-  async getRandomTrackFromDB({ sessionId, genre, decade, difficulty }) {
+  _isFilterValue(value) {
+    if (value === null || value === undefined) return false;
+    const normalized = String(value).trim().toUpperCase();
+    return normalized !== '' && normalized !== 'ANY' && normalized !== 'ALL' && normalized !== 'MIXED';
+  }
+
+  _normalizeFilterList(values) {
+    const list = Array.isArray(values) ? values : (values ? [values] : []);
+    const filtered = list.filter((v) => this._isFilterValue(v));
+    return [...new Set(filtered)];
+  }
+
+  _getRandomFromArray(arr) {
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  async getRandomTrackFromDB({ sessionId, genre, decade, difficulty, genres, decades }) {
     try {
       // Construir query con filtros dinámicos
       let query = `
@@ -133,22 +152,33 @@ class TrackServiceV2 {
         paramCount++;
       }
 
+      const genreList = this._normalizeFilterList(genres?.length ? genres : genre);
+      const decadeList = this._normalizeFilterList(decades?.length ? decades : decade);
+
       // Filtro por género
-      if (genre) {
+      if (genreList.length === 1) {
         query += ` AND t.genre = $${paramCount}`;
-        params.push(genre);
+        params.push(genreList[0]);
+        paramCount++;
+      } else if (genreList.length > 1) {
+        query += ` AND t.genre = ANY($${paramCount}::text[])`;
+        params.push(genreList);
         paramCount++;
       }
 
       // Filtro por década
-      if (decade) {
+      if (decadeList.length === 1) {
         query += ` AND t.decade = $${paramCount}`;
-        params.push(decade);
+        params.push(decadeList[0]);
+        paramCount++;
+      } else if (decadeList.length > 1) {
+        query += ` AND t.decade = ANY($${paramCount}::text[])`;
+        params.push(decadeList);
         paramCount++;
       }
 
       // Filtro por dificultad
-      if (difficulty) {
+      if (this._isFilterValue(difficulty)) {
         query += ` AND t.difficulty = $${paramCount}`;
         params.push(difficulty);
         paramCount++;
@@ -181,12 +211,17 @@ class TrackServiceV2 {
    * @param {Object} options - Filtros
    * @returns {Promise<Object>} - Primer track encontrado
    */
-  async fetchAndCacheFromDeezer({ genre, decade }) {
+  async fetchAndCacheFromDeezer({ genre, decade, genres, decades, sessionId }) {
     try {
+      const genreList = this._normalizeFilterList(genres?.length ? genres : genre);
+      const decadeList = this._normalizeFilterList(decades?.length ? decades : decade);
+      const selectedGenre = genreList.length > 0 ? this._getRandomFromArray(genreList) : null;
+      const selectedDecade = decadeList.length > 0 ? this._getRandomFromArray(decadeList) : null;
+
       // Buscar en Deezer
       const tracks = await this.deezerService.searchTracks({
-        genre,
-        decade,
+        genre: selectedGenre,
+        decade: selectedDecade,
         limit: 25 // Obtener varios para cachear
       });
 
@@ -201,8 +236,23 @@ class TrackServiceV2 {
         await this.saveTrackToDB(track);
       }
 
-      // Retornar el primero
-      return tracks[0];
+      let candidates = tracks;
+      if (sessionId) {
+        try {
+          const used = await this.pool.query(
+            'SELECT track_id FROM session_tracks WHERE session_id = $1',
+            [sessionId]
+          );
+          const usedIds = new Set(used.rows.map((r) => r.track_id));
+          const unused = tracks.filter((t) => !usedIds.has(t.id));
+          if (unused.length > 0) candidates = unused;
+        } catch {
+          // Si falla la consulta, usamos la lista completa
+        }
+      }
+
+      // Retornar uno aleatorio para evitar repetir siempre el primero
+      return this._getRandomFromArray(candidates);
 
     } catch (error) {
       logger.error('❌ Error obteniendo tracks de Deezer:', error.message);
@@ -513,15 +563,19 @@ class TrackServiceV2 {
   /**
    * 🔄 FALLBACK: Obtener track aleatorio usando cache en memoria
    */
-  async getRandomTrackFromMemory({ sessionId, genre, decade }) {
+  async getRandomTrackFromMemory({ sessionId, genre, decade, genres, decades }) {
     try {
       // Obtener tracks usados en esta sesión
       const usedTracks = this.memoryCache.get(sessionId) || new Set();
+      const genreList = this._normalizeFilterList(genres?.length ? genres : genre);
+      const decadeList = this._normalizeFilterList(decades?.length ? decades : decade);
+      const selectedGenre = genreList.length > 0 ? this._getRandomFromArray(genreList) : null;
+      const selectedDecade = decadeList.length > 0 ? this._getRandomFromArray(decadeList) : null;
 
       // Buscar en Deezer
       const deezerTracks = await this.deezerService.searchTracks({
-        genre,
-        decade,
+        genre: selectedGenre,
+        decade: selectedDecade,
         limit: 25
       });
 
@@ -537,7 +591,11 @@ class TrackServiceV2 {
         logger.warn(`⚠️ Todos los tracks fueron usados en sesión ${sessionId}, reseteando...`);
         usedTracks.clear();
         this.memoryCache.set(sessionId, usedTracks);
-        return deezerTracks[0]; // Retornar el primero
+        const resetTrack = this._getRandomFromArray(deezerTracks) || deezerTracks[0];
+        usedTracks.add(resetTrack.id);
+        this.memoryCache.set(sessionId, usedTracks);
+        this.memoryTracks.set(resetTrack.id, resetTrack);
+        return resetTrack;
       }
 
       // Seleccionar uno aleatorio
