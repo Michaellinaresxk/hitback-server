@@ -110,10 +110,10 @@ describe('Expo HTTP contract', () => {
   test('creates and starts a game, scans a card, bets, uses it, then reveals the round', async () => {
     const created = await request(app)
       .post('/api/v2/game/session')
-      .send(sessionConfig(['Ada', 'Lin'], { targetScore: 22 }));
+      .send(sessionConfig(['Ada', 'Lin'], { targetScore: 30 }));
 
     expect(created.status).toBe(201);
-    expect(created.body.session.config.targetScore).toBe(22);
+    expect(created.body.session.config.targetScore).toBe(30);
     sessionId = created.body.session.id;
     const token = created.body.capabilityToken;
     expect(typeof token).toBe('string');

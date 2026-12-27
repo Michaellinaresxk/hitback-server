@@ -420,6 +420,24 @@ router.post('/session/:id/reaction-cards/apply', async (req, res) => {
 });
 
 /**
+ * POST /api/v2/game/session/:id/city-decision
+ * Resolve pending city hype decision (teaser/release).
+ */
+router.post('/session/:id/city-decision', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const command = req.body || {};
+    const result = await persistMutation(id, () =>
+      gameService.resolveCityDecision(id, command, { idempotencyKey: command.idempotencyKey }),
+    );
+    const status = result.success ? 200 : (result.statusCode || 400);
+    res.status(status).json(result);
+  } catch (error) {
+    sendRouteError(res, '❌ Error resolviendo decisión de ciudad:', error);
+  }
+});
+
+/**
  * POST /api/v2/game/session/:id/backstage/discard
  * Discard the pending Streaming backstage card without applying it.
  */

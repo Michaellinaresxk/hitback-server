@@ -67,7 +67,7 @@ describe('GameSessionService contracts used by Expo', () => {
   test('uses the frontend victory target and returns matching backend player IDs', () => {
     const { session } = createSession(service, { players: ['Ada', 'Lin'] });
 
-    expect(session.config.targetScore).toBe(22);
+    expect(session.config.targetScore).toBe(30);
     expect(session.players.map(({ id }) => id)).toEqual(['player_1', 'player_2']);
   });
 
