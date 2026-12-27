@@ -10,16 +10,16 @@
 - Los IDs de jugador del backend (`player_1`, etc.) no son los IDs locales Expo. Mantener el mapeo cliente y validar jugador y sesión en operaciones con estado.
 - Los snapshots de sesión se conservan en PostgreSQL; inventarios y streaks de Power Card siguen fuera de ese snapshot y pueden permanecer en memoria. `TrackServiceV2`/PostgreSQL sirve `/api/v2/tracks/*`; las rondas de sesión usan `TrackService`, no `TrackServiceV2`.
 - Ejecuta `npm run migrate:sessions` antes de usar la API de sesiones en un entorno con snapshots. El router serializa mutaciones dentro de un proceso; hasta contar con bloqueo transaccional entre réplicas, despliega una sola instancia.
-- Target de victoria actual: Expo envía `SCORE_TO_WIN = 22` como `targetScore`; backend usa 22 de default y conserva overrides explícitos.
+- Target de victoria actual: Expo envía `SCORE_TO_WIN = 30` como `targetScore`; backend usa 30 de default para sesiones nuevas y conserva overrides explícitos. Sesiones antiguas sin `targetScore` guardado se normalizan a 22 (legado).
 
 ## Git workflow (obligatorio)
 
+- **Nunca trabajar en `master`/`main`.** Toda task empieza creando una rama nueva antes de tocar cualquier archivo.
+- Antes de empezar cualquier tarea: `git branch --show-current`; si estás en `master`/`main`, crear y cambiar a rama (`git checkout -b feature/<task-corta>`). Mostrar la rama actual antes de editar.
+- Si hay cambios sin guardar en `master`/`main`, **detenerse** y avisar antes de moverlos.
 - **Nunca** hacer commit ni push directo a `master` o `main`.
-- Antes de empezar cualquier tarea, crear y cambiar a una rama:
-  - `git checkout -b feature/<task-corta>` (ej. `feature/fix-session-cors`)
-- Hacer commits y push solo en esa rama: `git push -u origin feature/<task-corta>`.
+- Hacer commits y push solo en la rama de trabajo: `git push -u origin feature/<task-corta>`.
 - Integrar a `master` solo vía PR/revisión (no push directo).
-- Si al iniciar una tarea el repo está en `master`, detenerse y crear la rama primero.
 - Hook local recomendado: `.git/hooks/pre-push` bloqueando push a `master`/`main`.
 
 ## Antes de implementar

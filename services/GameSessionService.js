@@ -23,6 +23,17 @@ const {
 } = require('./BackstageDeck');
 const { BACKSTAGE_INTERVAL, BACKSTAGE_DECK } = require('../constants/backstage');
 const { BSIDE_LOSS_THRESHOLD } = require('../constants/lossStreak');
+const {
+  HYPE_ENABLED,
+  HYPE_MAX,
+  HYPE_REWARDS,
+} = require('../constants/hype');
+const {
+  applyTeaser,
+  releaseAlbum,
+  coolDown,
+  hasCityDecision,
+} = require('./Hype');
 const crypto = require('crypto');
 const { assignAwards } = require('./awards/assignAwards');
 
@@ -72,6 +83,19 @@ class GameSessionService {
     session.config.playMode = PLAY_MODES.has(session.config.playMode)
       ? session.config.playMode
       : 'physical';
+    // Hype: default false for legacy sessions that predate the field.
+    session.config.hypeEnabled = session.config.hypeEnabled === true;
+    if (session.config.hypeEnabled) {
+      session.config.hypeRewards = Array.isArray(session.config.hypeRewards)
+        ? session.config.hypeRewards
+        : [...HYPE_REWARDS];
+    }
+    // Legacy exception: old sessions without saved targetScore keep 22.
+    if (!Number.isFinite(Number(session.config.targetScore))) {
+      session.config.targetScore = 22;
+    } else {
+      session.config.targetScore = Number(session.config.targetScore);
+    }
     if (session.config.playMode === 'digital') {
       session.config.backstageInterval =
         Number.isInteger(session.config.backstageInterval) &&
@@ -86,6 +110,19 @@ class GameSessionService {
     session.backstageCard =
       session.backstageCard && typeof session.backstageCard === 'object'
         ? session.backstageCard
+        : null;
+    session.pendingCityDecision =
+      session.pendingCityDecision && typeof session.pendingCityDecision === 'object'
+        ? {
+            playerId: session.pendingCityDecision.playerId || null,
+            position: Number.isFinite(session.pendingCityDecision.position)
+              ? session.pendingCityDecision.position
+              : null,
+          }
+        : null;
+    session.lastCityDecision =
+      session.lastCityDecision && typeof session.lastCityDecision === 'object'
+        ? session.lastCityDecision
         : null;
     session.timer = session.timer && typeof session.timer === 'object'
       ? {
@@ -108,6 +145,11 @@ class GameSessionService {
       boardPosition: Number.isFinite(player.boardPosition) ? player.boardPosition : 0,
       availableTokens: Array.isArray(player.availableTokens) ? player.availableTokens : [1, 2, 3],
       powerCards: Array.isArray(player.powerCards) ? player.powerCards : [],
+      hype: Math.max(0, Math.min(HYPE_MAX, Number(player.hype) || 0)),
+      hypeRoundsLeft:
+        Number.isFinite(Number(player.hypeRoundsLeft)) && Number(player.hype) > 0
+          ? Math.max(0, Number(player.hypeRoundsLeft))
+          : null,
       stats: {
         correctAnswers: 0,
         wrongAnswers: 0,
@@ -254,6 +296,22 @@ class GameSessionService {
 
   _getPlayer(session, playerId) {
     return session.players.find((p) => p.id === playerId) || null;
+  }
+
+  _mapPlayers(session) {
+    return session.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      score: p.score,
+      boardPosition: p.boardPosition,
+      hype: p.hype ?? 0,
+      hypeRoundsLeft: p.hypeRoundsLeft ?? null,
+      tokens: Array.isArray(p.availableTokens) ? p.availableTokens.length : 0,
+      availableTokens: [...(p.availableTokens || [])],
+      powerCards: p.powerCards || [],
+      stats: { ...(p.stats || {}) },
+      effects: { ...(p.effects || {}) },
+    }));
   }
 
   _activeAlliances(session) {
@@ -406,12 +464,13 @@ class GameSessionService {
       genres = ['ANY'],
       decades = ['ANY'],
       difficulty = 'ANY',
-      targetScore = 22,
+      targetScore = 30,
       timeLimit = 1200,
       powerCardsPerPlayer = 3,
       worldTourRoutes = null,
       playMode,
       backstageInterval = BACKSTAGE_INTERVAL,
+      hypeEnabled = HYPE_ENABLED,
     } = config;
 
     if (!Array.isArray(players) || players.length < 2 || players.length > 8) {
@@ -435,6 +494,8 @@ class GameSessionService {
       name: name || `Jugador ${index + 1}`,
       score: 0,
       boardPosition: 0,
+      hype: 0,
+      hypeRoundsLeft: null,
       availableTokens: [1, 2, 3],
       powerCards: [],
       stats: {
@@ -490,6 +551,8 @@ class GameSessionService {
         timeLimit,
         powerCardsPerPlayer,
         playMode,
+        hypeEnabled: Boolean(hypeEnabled),
+        ...(Boolean(hypeEnabled) ? { hypeRewards: [...HYPE_REWARDS] } : {}),
         ...(playMode === 'digital'
           ? {
               backstageInterval:
@@ -513,6 +576,8 @@ class GameSessionService {
       doublePlatinumActive: false,
       processedIdempotencyKeys: {},
       awards: [],
+      pendingCityDecision: null,
+      lastCityDecision: null,
       ...(playMode === 'digital'
         ? {
             backstageDeck: createDeck(
@@ -1003,19 +1068,28 @@ class GameSessionService {
     this._syncDerivedPlayerEffects(session);
     this._refreshAwardTracking(session);
 
+    // Hype cooldown: counts every resolved round (including no-winner rounds).
+    let cooledPlayerIds = [];
+    if (session.config?.hypeEnabled) {
+      ({ cooledPlayerIds } = coolDown(session.players, winnerId, session.players.length));
+    }
+    results.hypeCooled = cooledPlayerIds;
+
     // Verificar ganador del juego
-    const scoreToWin = session.config?.targetScore ?? 22;
-    const gameWinner = this._checkWinner(session);
-    if (gameWinner && gameWinner.gameOver) {
-      session.status = 'finished';
-      this._refreshAwardTracking(session);
-      session.awards = this._buildAwards(session);
+    const scoreToWin = Number.isFinite(Number(session.config?.targetScore))
+      ? Number(session.config.targetScore)
+      : 22;
+    const gameWinner = this._finishGameIfWon(session);
+    if (gameWinner) {
       results.gameOver = true;
       results.gameWinner = gameWinner;
       results.isCandidate = false;
       results.awards = session.awards;
+      results.cityDecision = null;
       console.log(`🏆 GAME OVER - ${gameWinner.name}`);
     } else {
+      results.gameOver = false;
+      results.cityDecision = null;
       // Near-win warning (1 point away from target)
       const candidate = session.players.find((p) => p.score === scoreToWin - 1);
       if (candidate) {
@@ -1023,36 +1097,56 @@ class GameSessionService {
         results.candidatePlayerId = candidate.id;
         results.candidatePlayerName = candidate.name;
       }
-    }
 
-    // Streaming: landing on a backstage tile draws the session card. The draw
-    // belongs to this persisted mutation, so a failed snapshot rolls it back.
-    if (winnerId && session.config?.playMode === 'digital' && !results.gameOver) {
-      const winner = this._getPlayer(session, winnerId);
-      const interval = session.config.backstageInterval || BACKSTAGE_INTERVAL;
-      if (winner && isBackstagePosition(winner.boardPosition, interval)) {
-        const { card, deck } = drawCard(
-          session.backstageDeck,
-          session.lastBackstageCard,
-          this.backstageRng,
-          backstagePoolFor(session.players.length),
+      // Streaming: landing on a backstage tile draws the session card. The draw
+      // belongs to this persisted mutation, so a failed snapshot rolls it back.
+      if (winnerId && session.config?.playMode === 'digital') {
+        const winner = this._getPlayer(session, winnerId);
+        const interval = session.config.backstageInterval || BACKSTAGE_INTERVAL;
+        if (winner && isBackstagePosition(winner.boardPosition, interval)) {
+          const { card, deck } = drawCard(
+            session.backstageDeck,
+            session.lastBackstageCard,
+            this.backstageRng,
+            backstagePoolFor(session.players.length),
+          );
+          session.backstageDeck = deck;
+          session.lastBackstageCard = card;
+          const route = session.worldTourRoutes?.[winnerId];
+          const cityId = Array.isArray(route)
+            ? route[winner.boardPosition]?.cityId || null
+            : null;
+          session.backstageCard = {
+            playerId: winnerId,
+            cardType: card,
+            position: winner.boardPosition,
+            cityId,
+          };
+          results.backstage = session.backstageCard;
+          console.log(
+            `🎟️ BACKSTAGE ${winner.name} @ ${winner.boardPosition}: ${card}`,
+          );
+        }
+      }
+
+      // City decision (hype) - only when not finished and not backstage.
+      if (winnerId) {
+        const winner = this._getPlayer(session, winnerId);
+        const canDecide = !!(
+          winner &&
+          !session.backstageCard &&
+          hasCityDecision(session, winner.boardPosition)
         );
-        session.backstageDeck = deck;
-        session.lastBackstageCard = card;
-        const route = session.worldTourRoutes?.[winnerId];
-        const cityId = Array.isArray(route)
-          ? route[winner.boardPosition]?.cityId || null
-          : null;
-        session.backstageCard = {
-          playerId: winnerId,
-          cardType: card,
-          position: winner.boardPosition,
-          cityId,
-        };
-        results.backstage = session.backstageCard;
-        console.log(
-          `🎟️ BACKSTAGE ${winner.name} @ ${winner.boardPosition}: ${card}`,
-        );
+        if (canDecide) {
+          session.pendingCityDecision = {
+            playerId: winnerId,
+            position: winner.boardPosition,
+          };
+          results.cityDecision = session.pendingCityDecision;
+        } else {
+          session.pendingCityDecision = null;
+          results.cityDecision = null;
+        }
       }
     }
 
@@ -1067,6 +1161,8 @@ class GameSessionService {
         name: p.name,
         score: p.score,
         boardPosition: p.boardPosition,
+        hype: p.hype ?? 0,
+        hypeRoundsLeft: p.hypeRoundsLeft ?? null,
         tokens: p.availableTokens.length,
         availableTokens: [...p.availableTokens],
         powerCards: p.powerCards || [],
@@ -1156,15 +1252,20 @@ class GameSessionService {
     });
 
     this._refreshAwardTracking(session);
+    const gameWinner = this._finishGameIfWon(session);
 
     return {
       success: true,
       adjustments: settledAdjustments,
+      gameOver: Boolean(gameWinner),
+      gameWinner: gameWinner || null,
       players: session.players.map((player) => ({
         id: player.id,
         name: player.name,
         score: player.score,
         boardPosition: player.boardPosition,
+        hype: player.hype ?? 0,
+        hypeRoundsLeft: player.hypeRoundsLeft ?? null,
         availableTokens: [...player.availableTokens],
         stats: { ...player.stats },
       })),
@@ -1519,12 +1620,22 @@ class GameSessionService {
     event = { ...event, ...resultData, effectId };
     this._pushEvent(session, event);
 
+    const gameWinner = this._finishGameIfWon(session);
+    if (gameWinner) {
+      event.gameOver = true;
+      event.gameWinner = gameWinner;
+    }
+
     const response = {
       success: true,
       event,
+      gameOver: Boolean(gameWinner),
+      gameWinner: gameWinner || null,
       session: this._sanitizeSession(session),
       players: session.players.map((p) => ({
         id: p.id, name: p.name, score: p.score, boardPosition: p.boardPosition,
+        hype: p.hype ?? 0,
+        hypeRoundsLeft: p.hypeRoundsLeft ?? null,
         availableTokens: [...p.availableTokens], stats: { ...p.stats }, effects: { ...p.effects },
       })),
       activeEffects: session.activeEffects,
@@ -1560,6 +1671,109 @@ class GameSessionService {
       discarded: true,
       session: this._sanitizeSession(session),
     };
+  }
+
+  resolveCityDecision(sessionId, command = {}, options = {}) {
+    const session = this.sessions.get(sessionId);
+    if (!session) return { success: false, error: 'Sesión no encontrada', statusCode: 404 };
+    if (session.status !== 'playing') {
+      return { success: false, error: 'La sesión no está en juego', statusCode: 409 };
+    }
+
+    const { playerId, position, choice } = command || {};
+    const idempotencyKey = options.idempotencyKey || command.idempotencyKey || null;
+    const idemPayload = { playerId, position, choice };
+    const idem = this._idempotencyGuard(session, 'city_decision', idempotencyKey, idemPayload);
+    if (idem.hit) {
+      if (idem.conflict) return { success: false, error: 'Conflicto de idempotencia en city decision', statusCode: 409 };
+      return idem.result;
+    }
+
+    if (typeof playerId !== 'string' || typeof choice !== 'string' || !Number.isInteger(position)) {
+      return { success: false, error: 'Decisión de ciudad inválida', statusCode: 400 };
+    }
+
+    const player = this._getPlayer(session, playerId);
+    if (!player) return { success: false, error: 'Jugador no encontrado', statusCode: 400 };
+
+    const pending = session.pendingCityDecision;
+    // Idempotent replay of already-applied decision.
+    if (
+      !pending &&
+      session.lastCityDecision &&
+      session.lastCityDecision.playerId === playerId &&
+      session.lastCityDecision.position === position &&
+      session.lastCityDecision.choice === choice
+    ) {
+      const response = {
+        success: true,
+        result: { ...session.lastCityDecision },
+        players: this._mapPlayers(session),
+        gameOver: session.status === 'finished',
+        gameWinner: session.status === 'finished' ? (session.winner || this._checkWinner(session)) : null,
+        session: this._sanitizeSession(session),
+      };
+      this._commitIdempotency(session, 'city_decision', idempotencyKey, idemPayload, response);
+      return response;
+    }
+
+    if (!pending) {
+      return { success: false, error: 'No hay decisión de ciudad pendiente', statusCode: 409 };
+    }
+    if (pending.playerId !== playerId || pending.position !== position) {
+      return { success: false, error: 'La decisión de ciudad no coincide', statusCode: 409 };
+    }
+    if (choice !== 'teaser' && choice !== 'release') {
+      return { success: false, error: 'Opción de ciudad inválida', statusCode: 400 };
+    }
+
+    let result;
+    if (choice === 'teaser') {
+      result = applyTeaser(player, session.players.length);
+      if (!result.ok) {
+        return {
+          success: false,
+          error: result.reason === 'HYPE_MAX' ? 'El Hype ya está al máximo' : 'No se puede aplicar teaser',
+          statusCode: 400,
+        };
+      }
+    } else {
+      result = releaseAlbum(player);
+      if (!result.ok) {
+        return {
+          success: false,
+          error: result.reason === 'NO_HYPE' ? 'Necesitas Hype para lanzar el disco' : 'No se puede lanzar el disco',
+          statusCode: 400,
+        };
+      }
+      player.score += result.fansAwarded;
+      player.stats.maxRoundPoints = Math.max(player.stats.maxRoundPoints || 0, result.fansAwarded);
+    }
+
+    this._refreshAwardTracking(session);
+    const decisionResult = {
+      playerId,
+      position,
+      choice,
+      fansAwarded: choice === 'release' ? result.fansAwarded : 0,
+      hype: player.hype ?? 0,
+      hypeRoundsLeft: player.hypeRoundsLeft ?? null,
+    };
+    session.lastCityDecision = decisionResult;
+    session.pendingCityDecision = null;
+
+    const gameWinner = this._finishGameIfWon(session);
+    const response = {
+      success: true,
+      result: decisionResult,
+      players: this._mapPlayers(session),
+      gameOver: Boolean(gameWinner),
+      gameWinner: gameWinner || null,
+      awards: session.awards || [],
+      session: this._sanitizeSession(session),
+    };
+    this._commitIdempotency(session, 'city_decision', idempotencyKey, idemPayload, response);
+    return response;
   }
 
   dissolveAlliance(sessionId, allianceId) {
@@ -1705,10 +1919,11 @@ class GameSessionService {
     if (session.config?.playMode === 'digital') {
       session.backstageCard = null;
     }
+    // City decision is only valid until the next round starts.
+    session.pendingCityDecision = null;
 
-    const winner = this._checkWinner(session);
+    const winner = this._finishGameIfWon(session);
     if (winner) {
-      session.status = 'finished';
       return {
         success: true,
         gameOver: true,
@@ -1865,6 +2080,8 @@ class GameSessionService {
       activeEffects: session.activeEffects,
       players: session.players.map((p) => ({
         id: p.id, name: p.name, score: p.score, boardPosition: p.boardPosition,
+        hype: p.hype ?? 0,
+        hypeRoundsLeft: p.hypeRoundsLeft ?? null,
         availableTokens: [...p.availableTokens], stats: { ...p.stats }, effects: { ...p.effects },
       })),
     };
@@ -2104,6 +2321,8 @@ class GameSessionService {
     session.endedAt = new Date().toISOString();
     session.endReason = reason;
     session.winner = winner;
+    session.pendingCityDecision = null;
+    session.backstageCard = null;
 
     // Stop timer state canonically.
     if (session.timer) {
@@ -2232,7 +2451,10 @@ class GameSessionService {
   }
 
   _checkWinner(session) {
-    const scoreToWin = session.config?.targetScore ?? 22;
+    // Legacy exception: sessions without saved targetScore normalize to 22.
+    const scoreToWin = Number.isFinite(Number(session.config?.targetScore))
+      ? Number(session.config.targetScore)
+      : 22;
     const finisher = session.players.some((player) => player.boardPosition >= 21);
     const scoreWinner = session.players.some((player) => player.score >= scoreToWin);
     if (!finisher && !scoreWinner) return null;
@@ -2255,6 +2477,17 @@ class GameSessionService {
       gameOver,
       isCandidate,
     };
+  }
+
+  _finishGameIfWon(session) {
+    const gameWinner = this._checkWinner(session);
+    if (!gameWinner || !gameWinner.gameOver) return null;
+    session.status = 'finished';
+    session.pendingCityDecision = null;
+    session.backstageCard = null;
+    this._refreshAwardTracking(session);
+    session.awards = this._buildAwards(session);
+    return gameWinner;
   }
 
   _sanitizeSession(session) {
