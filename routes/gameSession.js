@@ -91,6 +91,33 @@ function sendRouteError(res, message, error) {
   });
 }
 
+async function broadcastRealtime(req, sessionId) {
+  try {
+    const realtime = req.app?.locals?.realtime;
+    if (!realtime || !sessionId) return;
+    const room = realtime.roomRepository.getBySessionId(sessionId);
+    if (!room) return;
+    const session = await realtime.sessionGateway.getSession(sessionId);
+    if (!session) return;
+    room.nextStateVersion();
+    const publicState = realtime.sessionGateway.buildPublicState(session, room);
+    realtime.io.to(room.sessionId).emit('room:state', {
+      sessionId: room.sessionId,
+      roomCode: room.roomCode,
+      stateVersion: room.stateVersion,
+      publicState,
+    });
+    realtime.io.to(room.sessionId).emit('room:presence', {
+      sessionId: room.sessionId,
+      roomCode: room.roomCode,
+      stateVersion: room.stateVersion,
+      presence: room.presence(),
+    });
+  } catch (e) {
+    console.error('⚠️ realtime broadcast failed:', e.message);
+  }
+}
+
 // ═══════════════════════════════════════════════════════════
 // 📋 CREAR SESIÓN
 // ═══════════════════════════════════════════════════════════
@@ -152,7 +179,7 @@ router.post('/session/:id/start', async (req, res) => {
     console.log(`▶️ Iniciando juego: ${id}`);
 
     const result = await persistMutation(id, () => gameService.startGame(id));
-
+    if (result.success) await broadcastRealtime(req, id);
     res.status(result.success ? 200 : 400).json(result);
   } catch (error) {
     sendRouteError(res, '❌ Error iniciando juego:', error);
@@ -182,7 +209,7 @@ router.post('/session/:id/round', async (req, res) => {
     const result = await persistMutation(id, () =>
       gameService.nextRound(id, forceQuestionType),
     );
-
+    if (result.success) await broadcastRealtime(req, id);
     res.json(result);
   } catch (error) {
     sendRouteError(res, '❌ Error obteniendo ronda:', error);
@@ -252,6 +279,7 @@ router.post('/session/:id/reveal', async (req, res) => {
     );
 
     const status = result.success ? 200 : (result.statusCode || 400);
+    if (result.success) await broadcastRealtime(req, id);
     res.status(status).json(result);
   } catch (error) {
     sendRouteError(res, '❌ Error revelando respuesta:', error);
