@@ -78,6 +78,7 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
       try {
         const roomCode = payload.roomCode || socket.data.roomCode;
         const room = roomCode ? roomRepository.findByCode(roomCode) : (socket.data.sessionId ? roomRepository.findBySessionId(socket.data.sessionId) : null);
+        console.log('[realtime] player:answer recv', { roomCode, role: socket.data.role, sessionId: room?.sessionId, payloadPlayerId: payload.playerId, optionId: payload.optionId });
         if (!room) return callback?.({ success:false, error:{ code:'ROOM_NOT_FOUND', message:'Room not found' } });
         const playerId = socket.data.playerId || payload.playerId;
         if (!playerId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'Missing playerId' } });
@@ -90,6 +91,7 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
         if (!sessionId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'No session bound' } });
 
         const result = gameService.submitPlayerAnswer(sessionId, playerId, { optionId: payload.optionId, text: payload.text });
+        console.log('[realtime] player:answer result', { success: result.success, correct: result.correct, error: result.error });
         if (!result.success) return callback?.({ success:false, error:{ code:'ANSWER_REJECTED', message: result.error || 'Answer rejected' } });
 
         // Persist/emit state
