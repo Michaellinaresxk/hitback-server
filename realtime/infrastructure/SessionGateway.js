@@ -55,7 +55,8 @@ class SessionGateway {
                   id: safe.currentRound.track.id,
                   title: safe.currentRound.track.title,
                   artist: safe.currentRound.track.artist,
-                  // do not expose hidden answer fields beyond what sanitize already allows; keep minimal
+                  audioUrl: safe.currentRound.track.audioUrl || null,
+                  audioSource: safe.currentRound.track.audioSource || null,
                 }
               : null,
           }
