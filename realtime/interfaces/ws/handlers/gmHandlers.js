@@ -26,10 +26,17 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
     io.to(room.sessionId).emit('room:state', { sessionId: room.sessionId, roomCode: room.roomCode, stateVersion: room.stateVersion, publicState });
   }
 
+  function resolveSessionId() {
+    if (socket.data?.sessionId) return socket.data.sessionId;
+    const room = roomRepository.findByCodeOrSessionId(socket.data?.roomCode || socket.data?.sessionId);
+    if (room?.sessionId) { socket.data.sessionId = room.sessionId; return room.sessionId; }
+    return null;
+  }
+
   socket.on('gm:start_game', async (_payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
-      const sessionId = socket.data.sessionId;
+      const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
       const result = await persistMutation(sessionId, () => gameService.startGame(sessionId));
       if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo iniciar');
@@ -41,7 +48,7 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
   socket.on('gm:next_round', async (payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
-      const sessionId = socket.data.sessionId;
+      const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
       const result = await persistMutation(sessionId, () => gameService.nextRound(sessionId, payload.forceQuestionType));
       if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo crear ronda');
@@ -53,10 +60,11 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
   socket.on('gm:resolve', async (payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
-      if (!socket.data?.sessionId) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Join room first');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Join room first');
 
       const { room, result, publicState, gmState } = await resolveRound.execute({
-        sessionId: socket.data.sessionId,
+        sessionId,
         roundId: payload.roundId || null,
         winnerId: payload.winnerId ?? null,
         scoreModifiers: payload.scoreModifiers || {},
