@@ -74,6 +74,62 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
       roomRepository,
     });
 
+    socket.on('player:answer', async (payload = {}, callback) => {
+      try {
+        const roomCode = payload.roomCode || socket.data.roomCode;
+        const room = roomCode ? roomRepository.getByRoomCode(roomCode) : (socket.data.sessionId ? roomRepository.getBySessionId(socket.data.sessionId) : null);
+        console.log('[realtime] player:answer recv', { roomCode, role: socket.data.role, sessionId: room?.sessionId, payloadPlayerId: payload.playerId, optionId: payload.optionId });
+        if (!room) return callback?.({ success:false, error:{ code:'ROOM_NOT_FOUND', message:'Room not found' } });
+        const playerId = socket.data.playerId || payload.playerId;
+        if (!playerId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'Missing playerId' } });
+        // Allow player role, or GM acting as controller for a player (MVP)
+        if (socket.data.role !== 'player' && socket.data.role !== 'gm') {
+          return callback?.({ success:false, error:{ code:'FORBIDDEN_ROLE', message:'Only player/gm can answer' } });
+        }
+
+        const sessionId = room.sessionId || payload.sessionId;
+        if (!sessionId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'No session bound' } });
+
+        const result = gameService.submitPlayerAnswer(sessionId, playerId, { optionId: payload.optionId, text: payload.text });
+        console.log('[realtime] player:answer result', { success: result.success, correct: result.correct, error: result.error });
+        if (!result.success) return callback?.({ success:false, error:{ code:'ANSWER_REJECTED', message: result.error || 'Answer rejected' } });
+
+        // Persist/emit state
+        const session = gameService.getSession(sessionId);
+        if (session) {
+          // persist only when resolved (scores changed) - revealAnswer already saved; wrong answers are transient but keep in memory
+          const publicState = sessionGateway.buildPublicState(session, room);
+          io.to(`room:${room.roomCode}`).emit('room:state', {
+            sessionId: room.sessionId,
+            roomCode: room.roomCode,
+            stateVersion: room.stateVersion,
+            publicState,
+          });
+        }
+
+        const resultPlayer = (session?.players || []).find((p) => p.id === playerId);
+        io.to(`room:${room.roomCode}`).emit('round:answer_result', {
+          sessionId: room.sessionId,
+          roomCode: room.roomCode,
+          roundNumber: session?.round,
+          playerId,
+          playerName: resultPlayer?.name || null,
+          optionId: payload.optionId,
+          correct: result.correct,
+          roundResolved: result.roundResolved,
+          winnerId: result.winnerId || null,
+          pointsAwarded: result.pointsAwarded || 0,
+          gameOver: result.gameOver || false,
+          answers: result.answers || [],
+        });
+
+        return callback?.({ success:true, ...result, session: undefined });
+      } catch (err) {
+        console.error('[realtime] player:answer error', err);
+        return callback?.({ success:false, error:{ code:'INTERNAL_ERROR', message: err.message } });
+      }
+    });
+
     socket.on('disconnect', (reason) => {
       console.log(`[realtime] disconnected ${socket.id} reason=${reason}`);
     });
