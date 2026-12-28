@@ -482,8 +482,10 @@ class GameSessionService {
     }
 
     const playerIds = players.map((_, index) => `player_${index + 1}`);
-    if (!this._isValidWorldTourRoutes(worldTourRoutes, playerIds)) {
-      return { success: false, error: 'Rutas de World Tour inválidas' };
+    let resolvedWorldTourRoutes = worldTourRoutes;
+    if (!this._isValidWorldTourRoutes(resolvedWorldTourRoutes, playerIds)) {
+      // MVP fallback: generate minimal valid routes server-side (web lobby / quick create)
+      resolvedWorldTourRoutes = this._generateDefaultWorldTourRoutes(playerIds);
     }
 
     const sessionId = this._generateSessionId();
@@ -563,7 +565,7 @@ class GameSessionService {
           : {}),
       },
       players: playerList,
-      worldTourRoutes,
+      worldTourRoutes: resolvedWorldTourRoutes,
       currentPlayerIndex: 0,
       round: 0,
       usedTrackIds: [],
@@ -2405,6 +2407,25 @@ class GameSessionService {
     if (!arr || arr.length === 0) return 'ANY';
     if (arr.includes('ANY')) return 'ANY';
     return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  _generateDefaultWorldTourRoutes(playerIds) {
+    const acts = ['act1_underground','act2_theBuzz','act3_goingGlobal','act4_headliner'];
+    const tileTypes = ['concert','festival','rival_band','sold_out'];
+    const cities = ['nyc','london','tokyo','paris','berlin','miami','seoul','rio','sydney','madrid','rome','lagos','cairo','mexico_city','toronto','buenos_aires','stockholm','mumbai','chicago','la','amsterdam','lisbon'];
+    const makeRoute = () => {
+      const tiles = [];
+      tiles.push({ position:0, cityId:'nyc', emoji:'🗽', tileType:'concert', act:'act1_underground', isStart:true, isFinish:false });
+      for (let i=1;i<=20;i++){
+        const act = acts[Math.floor((i-1)/5)] || 'act4_headliner';
+        tiles.push({ position:i, cityId:cities[(i-1)%cities.length], emoji:'🎵', tileType: tileTypes[(i-1)%tileTypes.length], act, isStart:false, isFinish:false });
+      }
+      tiles.push({ position:21, cityId:'world', emoji:'🌎', tileType:'concert', act:'act4_headliner', isStart:false, isFinish:true });
+      return tiles;
+    };
+    const routes = {};
+    for (const pid of playerIds) routes[pid] = makeRoute();
+    return routes;
   }
 
   _isValidWorldTourRoutes(routes, playerIds) {
