@@ -64,6 +64,8 @@ class SessionGateway {
       timer: safe.timer || null,
       pendingCityDecision: safe.pendingCityDecision || null,
       lastCityDecision: safe.lastCityDecision || null,
+      backstageCard: safe.backstageCard || null,
+      worldTourRoutes: safe.worldTourRoutes || null,
       hype: {
         max: 5,
         // rewards are config-level; expose for UI
