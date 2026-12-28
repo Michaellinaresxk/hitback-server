@@ -53,7 +53,20 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
       const result = await persistMutation(sessionId, () => gameService.nextRound(sessionId, payload.forceQuestionType));
       if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo crear ronda');
       await broadcastState(sessionId);
+      const room = roomRepository.getBySessionId(sessionId);
+      if (room) io.to(`room:${room.roomCode}`).emit('round:audio_play', { roomCode: room.roomCode, roundNumber: result?.round?.number });
       return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:play_audio', async (_payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = resolveSessionId();
+      const room = sessionId ? roomRepository.getBySessionId(sessionId) : roomRepository.findByCodeOrSessionId(socket.data?.roomCode);
+      if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
+      io.to(`room:${room.roomCode}`).emit('round:audio_play', { roomCode: room.roomCode });
+      return ackOk(callback, { ok: true });
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 
