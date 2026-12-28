@@ -77,7 +77,7 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
     socket.on('player:answer', async (payload = {}, callback) => {
       try {
         const roomCode = payload.roomCode || socket.data.roomCode;
-        const room = roomCode ? roomRepository.findByCode(roomCode) : (socket.data.sessionId ? roomRepository.findBySessionId(socket.data.sessionId) : null);
+        const room = roomCode ? roomRepository.getByRoomCode(roomCode) : (socket.data.sessionId ? roomRepository.getBySessionId(socket.data.sessionId) : null);
         console.log('[realtime] player:answer recv', { roomCode, role: socket.data.role, sessionId: room?.sessionId, payloadPlayerId: payload.playerId, optionId: payload.optionId });
         if (!room) return callback?.({ success:false, error:{ code:'ROOM_NOT_FOUND', message:'Room not found' } });
         const playerId = socket.data.playerId || payload.playerId;
