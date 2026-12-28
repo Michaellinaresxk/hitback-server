@@ -1,5 +1,5 @@
 const { RealtimeError, ErrorCodes } = require('../../../domain/RealtimeErrors');
-const { persistMutation, gameService } = require('../../../routes/gameSession');
+const { persistMutation, gameService } = require('../../../../routes/gameSession');
 
 function ackError(callback, error) {
   const payload = {
