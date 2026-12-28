@@ -6,6 +6,7 @@ const rateLimit = require('express-rate-limit');
 const morgan = require('morgan');
 const path = require('path');
 const os = require('os');
+const http = require('http');
 
 // Importar middleware y utilidades
 const { responseMiddleware } = require('./utils/responses');
@@ -118,6 +119,7 @@ app.use((req, res, next) => {
 // ========================================
 // ARCHIVOS ESTÁTICOS - CRITICAL FOR AUDIO
 // ========================================
+app.use('/public', express.static(path.join(__dirname, 'public')));
 app.use('/audio/tracks', express.static(path.join(__dirname, 'public/audio/tracks'), {
   setHeaders: (res, path) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -164,6 +166,19 @@ app.use('/api/v2/game', gameSessionRoutes);
 
 // Power Cards & Combos
 app.use('/api/cards', powerCardRoutes);
+
+// Realtime health (MVP2)
+app.get('/api/v2/game/realtime/health', (req, res) => {
+  const realtime = app.locals.realtime;
+  res.sendSuccess({
+    status: 'ok',
+    realtime: {
+      enabled: Boolean(realtime),
+      rooms: realtime?.roomRepository?.list?.() || [],
+    },
+    timestamp: new Date().toISOString(),
+  }, 'Realtime service is running');
+});
 
 // ========================================
 // RUTA DE BIENVENIDA
@@ -322,9 +337,43 @@ app.use((req, res) => {
 app.use(errorHandler);
 
 // ========================================
+// REALTIME (Socket.IO) - MVP2
+// ========================================
+const { createRealtimeServer } = require('./realtime');
+
+// ========================================
 // INICIO DEL SERVIDOR
 // ========================================
-const startServer = () => app.listen(PORT, HOST, () => {
+const startServer = () => {
+  const httpServer = http.createServer(app);
+  const realtime = createRealtimeServer({
+    httpServer,
+    app,
+    corsOrigin: (origin, callback) => {
+      // Reuse same CORS policy as Express
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.includes('*') || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      if (isDev) {
+        const devAllowed =
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+          /^https?:\/\/192\.168\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+          /^https?:\/\/10\.\d{1,3}\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+          /^https?:\/\/172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}(:\d+)?$/.test(origin) ||
+          /^exp:\/\//.test(origin) ||
+          /^https?:\/\/.*\.exp\.direct(:\d+)?$/.test(origin) ||
+          /^https?:\/\/.*\.expo\.dev$/.test(origin);
+        if (devAllowed) return callback(null, true);
+      }
+      return callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
+  });
+
+  // Expose realtime for diagnostics/tests
+  app.locals.realtime = realtime;
+
+  return httpServer.listen(PORT, HOST, () => {
   const networkIPs = getLocalNetworkIPs();
 
   logger.info(`🎵 HITBACK Backend v2.0 - Sistema sin QR físicos`);
@@ -352,10 +401,16 @@ const startServer = () => app.listen(PORT, HOST, () => {
     logger.info(`   POST /api/cards/scan-qr                - Escanear power card`);
     logger.info(`   GET  /api/cards/combos/:playerId       - Estado de combo`);
     logger.info(`   GET  /api/cards/inventories/:playerId  - Inventario`);
+
+    // 🔌 Realtime
+    logger.info(`\n🔌 REALTIME (Socket.IO MVP2)`);
+    logger.info(`   WS /socket.io (events: room:join, room:rejoin, room:sync)`);
+    logger.info(`   GET /api/v2/game/realtime/health       - Realtime health/rooms`);
   }
 
   logger.info(`\n✅ Sistema nuevo activo - QR solo para power cards`);
-});
+  });
+};
 
 let server;
 if (require.main === module) {
