@@ -2028,6 +2028,7 @@ class GameSessionService {
     );
 
     const question = this.questionService.generateQuestion(track, forcedQuestionType);
+    const options = this._buildQuestionOptions(question, track);
 
     session.currentRound = {
       roundNumber: session.round,
@@ -2046,6 +2047,7 @@ class GameSessionService {
         points: question.points,
         hints: question.hints,
         isChallenge: question.isChallenge || false,
+        options,
       },
       _answer: {
         correct: question.answer,
@@ -2086,6 +2088,119 @@ class GameSessionService {
         hypeRoundsLeft: p.hypeRoundsLeft ?? null,
         availableTokens: [...p.availableTokens], stats: { ...p.stats }, effects: { ...p.effects },
       })),
+    };
+  }
+
+  _buildQuestionOptions(question, track) {
+    const type = question?.type;
+    const correct = question?.answer;
+    if (!correct) return [];
+
+    const shuffle = (arr) => {
+      const a = [...arr];
+      for (let i = a.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [a[i], a[j]] = [a[j], a[i]];
+      }
+      return a;
+    };
+    const uniq = (arr) => [...new Set(arr.filter(Boolean).map((x) => String(x)))];
+    const pickDistractors = (pool, n) => shuffle(uniq(pool).filter((x) => x.toLowerCase() !== String(correct).toLowerCase())).slice(0, n);
+
+    let distractors = [];
+    const allTracks = typeof this.trackService?.getAllTracks === 'function' ? this.trackService.getAllTracks() : (this.trackService?.tracks || []);
+
+    if (type === 'artist') {
+      distractors = pickDistractors(allTracks.map((t) => t.artist), 2);
+    } else if (type === 'song') {
+      distractors = pickDistractors(allTracks.map((t) => t.title), 2);
+    } else if (type === 'decade') {
+      const decades = ['1960s','1970s','1980s','1990s','2000s','2010s','2020s'];
+      distractors = pickDistractors(decades, 2);
+    } else if (type === 'year') {
+      const y = parseInt(track?.year, 10);
+      const pool = Number.isFinite(y) ? [y-1,y+1,y-2,y+2,y+3,y-3].map(String) : [];
+      distractors = pickDistractors(pool, 2);
+    } else if (type === 'lyrics') {
+      // no reliable distractors; fallback to manual mode
+      return [];
+    } else if (type === 'challenge') {
+      return [];
+    } else {
+      distractors = pickDistractors(allTracks.map((t) => t.artist), 2);
+    }
+
+    if (distractors.length < 2) return []; // fallback to manual if not enough options
+    const options = shuffle([String(correct), ...distractors]).slice(0, 3);
+    const labels = ['A', 'B', 'C'];
+    return options.map((text, i) => ({ id: labels[i], text }));
+  }
+
+  submitPlayerAnswer(sessionId, playerId, { optionId, text } = {}) {
+    const session = this.sessions.get(sessionId);
+    if (!session || !session.currentRound) {
+      return { success: false, error: 'No hay ronda activa' };
+    }
+    const round = session.currentRound;
+    if (round.status === 'resolved') {
+      return { success: false, error: 'La ronda ya fue resuelta' };
+    }
+    const player = session.players.find((p) => p.id === playerId);
+    if (!player) return { success: false, error: 'Jugador no encontrado' };
+
+    round.answers = round.answers || {};
+    if (round.answers[playerId]) {
+      return { success: false, error: 'Ya respondiste esta ronda', alreadyAnswered: true };
+    }
+
+    const options = round.question?.options || [];
+    const selected = options.find((o) => o.id === optionId) || options.find((o) => String(o.text).toLowerCase() === String(text || '').toLowerCase());
+    if (!selected) {
+      return { success: false, error: 'Opción inválida' };
+    }
+
+    const answer = round._answer || {};
+    const acceptable = new Set((answer.acceptableAnswers || [answer.correct]).filter(Boolean).map((x) => String(x).toLowerCase().trim()));
+    const isCorrect = acceptable.has(String(selected.text).toLowerCase().trim());
+
+    round.answers[playerId] = {
+      playerId,
+      optionId: selected.id,
+      text: selected.text,
+      isCorrect,
+      answeredAt: new Date().toISOString(),
+    };
+
+    if (!isCorrect) {
+      return {
+        success: true,
+        correct: false,
+        roundResolved: false,
+        playerId,
+        optionId: selected.id,
+        session: this._sanitizeSession(session),
+      };
+    }
+
+    // First correct wins: resolve round using existing authoritative settlement.
+    const reveal = this.revealAnswer(sessionId, playerId, {}, {});
+    if (!reveal.success) {
+      // rollback answer mark if reveal failed (should be rare)
+      delete round.answers[playerId];
+      return reveal;
+    }
+    return {
+      success: true,
+      correct: true,
+      roundResolved: true,
+      winnerId: playerId,
+      optionId: selected.id,
+      pointsAwarded: reveal.results?.pointsAwarded || 0,
+      session: reveal.session,
+      results: reveal.results,
+      gameOver: reveal.gameOver || false,
+      winner: reveal.winner || null,
+      awards: reveal.awards || null,
     };
   }
 
