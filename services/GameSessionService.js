@@ -639,8 +639,11 @@ class GameSessionService {
     // activa aquí (se pospone al siguiente turno si el jugador sigue perdiendo).
     let comboDetectedThisRound = false;
 
-    if (!session || !session.currentRound) {
-      return { success: false, error: 'No hay ronda activa' };
+    if (!session) {
+      return { success: false, error: 'Sesión no encontrada' };
+    }
+    if (!session.currentRound) {
+      return { success: false, error: 'La ronda ya fue resuelta. Otro jugador ganó primero.', roundResolved: true };
     }
 
     const idempotencyKey = options.idempotencyKey || null;
@@ -2169,7 +2172,10 @@ class GameSessionService {
       text: selected.text,
       isCorrect,
       answeredAt: new Date().toISOString(),
+      atMs: Date.now(),
     };
+
+    const answersSnapshot = Object.values(round.answers).sort((a,b)=>(a.atMs||0)-(b.atMs||0));
 
     if (!isCorrect) {
       return {
@@ -2178,6 +2184,7 @@ class GameSessionService {
         roundResolved: false,
         playerId,
         optionId: selected.id,
+        answers: answersSnapshot,
         session: this._sanitizeSession(session),
       };
     }
@@ -2196,6 +2203,7 @@ class GameSessionService {
       winnerId: playerId,
       optionId: selected.id,
       pointsAwarded: reveal.results?.pointsAwarded || 0,
+      answers: answersSnapshot,
       session: reveal.session,
       results: reveal.results,
       gameOver: reveal.gameOver || false,
