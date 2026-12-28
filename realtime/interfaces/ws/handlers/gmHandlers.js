@@ -1,4 +1,5 @@
 const { RealtimeError, ErrorCodes } = require('../../../domain/RealtimeErrors');
+const { persistMutation, gameService } = require('../../../routes/gameSession');
 
 function ackError(callback, error) {
   const payload = {
@@ -14,7 +15,41 @@ function ackOk(callback, payload = {}) {
   return res;
 }
 
-function registerGmHandlers({ io, socket, resolveRound, sessionGateway }) {
+function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepository }) {
+  async function broadcastState(sessionId) {
+    const room = roomRepository.getBySessionId(sessionId);
+    if (!room) return;
+    const session = await sessionGateway.getSession(sessionId);
+    if (!session) return;
+    room.nextStateVersion();
+    const publicState = sessionGateway.buildPublicState(session, room);
+    io.to(room.sessionId).emit('room:state', { sessionId: room.sessionId, roomCode: room.roomCode, stateVersion: room.stateVersion, publicState });
+  }
+
+  socket.on('gm:start_game', async (_payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = socket.data.sessionId;
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const result = await persistMutation(sessionId, () => gameService.startGame(sessionId));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo iniciar');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:next_round', async (payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = socket.data.sessionId;
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const result = await persistMutation(sessionId, () => gameService.nextRound(sessionId, payload.forceQuestionType));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo crear ronda');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
   socket.on('gm:resolve', async (payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
@@ -29,7 +64,6 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway }) {
         idempotencyKey: payload.idempotencyKey || null,
       });
 
-      // Broadcast canonical result
       io.to(room.sessionId).emit('game:resolved', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
@@ -39,7 +73,6 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway }) {
         publicState,
       });
 
-      // Broadcast public state
       io.to(room.sessionId).emit('room:state', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
@@ -47,7 +80,6 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway }) {
         publicState,
       });
 
-      // Send GM detailed state to GM socket
       socket.emit('room:state', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,

@@ -71,6 +71,7 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
       socket,
       resolveRound,
       sessionGateway,
+      roomRepository,
     });
 
     socket.on('disconnect', (reason) => {
