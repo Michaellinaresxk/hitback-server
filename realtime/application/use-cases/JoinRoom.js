@@ -29,7 +29,9 @@ class JoinRoom {
     }
 
     if (role === 'gm') {
-      if (!token || !this.sessionGateway.verifyGmToken(session.id, token)) {
+      // MVP: allow GM join by room/session code without token (UX simplificada).
+      // Si se provee token, se valida.
+      if (token && !this.sessionGateway.verifyGmToken(session.id, token)) {
         throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Invalid GM token');
       }
       room.connectGm(socketId);
