@@ -1,0 +1,108 @@
+const { RealtimeError, ErrorCodes } = require('../../../domain/RealtimeErrors');
+const { persistMutation, gameService } = require('../../../../routes/gameSession');
+
+function ackError(callback, error) {
+  const payload = {
+    success: false,
+    error: { code: error.code || ErrorCodes.UNKNOWN_EVENT, message: error.message || 'Unexpected error', details: error.details },
+  };
+  if (typeof callback === 'function') callback(payload);
+  return payload;
+}
+function ackOk(callback, payload = {}) {
+  const res = { success: true, ...payload };
+  if (typeof callback === 'function') callback(res);
+  return res;
+}
+
+function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepository }) {
+  async function broadcastState(sessionId) {
+    const room = roomRepository.getBySessionId(sessionId);
+    if (!room) return;
+    const session = await sessionGateway.getSession(sessionId);
+    if (!session) return;
+    room.nextStateVersion();
+    const publicState = sessionGateway.buildPublicState(session, room);
+    io.to(`room:${room.roomCode}`).emit('room:state', { sessionId: room.sessionId, roomCode: room.roomCode, stateVersion: room.stateVersion, publicState });
+  }
+
+  function resolveSessionId() {
+    if (socket.data?.sessionId) return socket.data.sessionId;
+    const room = roomRepository.findByCodeOrSessionId(socket.data?.roomCode || socket.data?.sessionId);
+    if (room?.sessionId) { socket.data.sessionId = room.sessionId; return room.sessionId; }
+    return null;
+  }
+
+  socket.on('gm:start_game', async (_payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const result = await persistMutation(sessionId, () => gameService.startGame(sessionId));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo iniciar');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:next_round', async (payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const result = await persistMutation(sessionId, () => gameService.nextRound(sessionId, payload.forceQuestionType));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo crear ronda');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:resolve', async (payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Join room first');
+
+      const { room, result, publicState, gmState } = await resolveRound.execute({
+        sessionId,
+        roundId: payload.roundId || null,
+        winnerId: payload.winnerId ?? null,
+        scoreModifiers: payload.scoreModifiers || {},
+        usePowerCard: payload.usePowerCard || null,
+        idempotencyKey: payload.idempotencyKey || null,
+      });
+
+      io.to(`room:${room.roomCode}`).emit('game:resolved', {
+        sessionId: room.sessionId,
+        roomCode: room.roomCode,
+        stateVersion: room.stateVersion,
+        roundId: payload.roundId || room.currentRoundId || null,
+        result,
+        publicState,
+      });
+
+      io.to(`room:${room.roomCode}`).emit('room:state', {
+        sessionId: room.sessionId,
+        roomCode: room.roomCode,
+        stateVersion: room.stateVersion,
+        publicState,
+      });
+
+      socket.emit('room:state', {
+        sessionId: room.sessionId,
+        roomCode: room.roomCode,
+        stateVersion: room.stateVersion,
+        state: gmState,
+        role: 'gm',
+      });
+
+      return ackOk(callback, { stateVersion: room.stateVersion, result, publicState });
+    } catch (error) {
+      const p = ackError(callback, error);
+      socket.emit('room:error', p.error);
+      return p;
+    }
+  });
+}
+
+module.exports = { registerGmHandlers };

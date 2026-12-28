@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Hitback Realtime MVP2</title>
+  <style>
+    body{font-family:system-ui,-apple-system,sans-serif;background:#0b1020;color:#f5f7ff;margin:0;padding:20px}
+    .wrap{max-width:980px;margin:0 auto}
+    .card{background:#151b31;border:1px solid #2a335a;border-radius:14px;padding:16px;margin-bottom:14px}
+    h1{margin:0 0 8px;font-size:24px} h2{margin:0 0 10px;font-size:16px;color:#cdd6ff}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}
+    label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#b8c3ee}
+    input,select,button{padding:10px 12px;border-radius:10px;border:1px solid #3a4678;background:#0f1530;color:#fff}
+    button{cursor:pointer;background:#2d6cdf;border-color:#2d6cdf;font-weight:700}
+    button.secondary{background:#2a335a;border-color:#3a4678}
+    button.buzz{background:#ff3b5c;border-color:#ff3b5c;font-size:28px;padding:24px;min-width:220px}
+    button:disabled{opacity:.5;cursor:not-allowed}
+    .pill{display:inline-block;padding:4px 10px;border-radius:999px;background:#24305f;font-size:12px;margin-right:6px}
+    .ok{color:#7dffb2}.bad{color:#ff9aa8}.muted{color:#aab4da}
+    #log{white-space:pre-wrap;font-family:ui-monospace,monospace;font-size:12px;max-height:220px;overflow:auto;background:#0a0f22;padding:10px;border-radius:10px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    @media(max-width:800px){.grid{grid-template-columns:1fr}}
+    ul{margin:0;padding-left:18px}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Hitback Realtime MVP2</h1>
+    <div class="muted">Página de prueba (Display/Player) para S1-S4. Sin reglas de negocio en cliente.</div>
+    <div id="status" style="margin-top:10px">
+      <span class="pill" id="conn">disconnected</span>
+      <span class="pill" id="room">room: -</span>
+      <span class="pill" id="rolePill">role: -</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Join</h2>
+    <div class="row">
+      <label>Server URL<input id="url" value="http://localhost:3000" size="28"/></label>
+      <label>Room/Session ID<input id="roomCode" placeholder="ABC123 o session_..." size="24"/></label>
+      <label>Role
+        <select id="role"><option value="display">display</option><option value="player">player</option></select>
+      </label>
+      <label>Player ID (player)<input id="playerId" placeholder="player_1" size="12"/></label>
+      <label>Name<input id="name" placeholder="Ana" size="12"/></label>
+      <label>Token (rejoin/GM)<input id="token" placeholder="opcional / capabilityToken" size="20"/></label>
+      <button id="connectBtn">Connect + Join</button>
+      <button id="syncBtn" class="secondary">Sync</button>
+    </div>
+    <div id="joinMsg" class="muted" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card">
+    <h2>GM (prueba)</h2>
+    <div class="row">
+      <label>Session ID (GM join)<input id="sessionId" placeholder="session_..." size="28"/></label>
+      <label>Winner ID<input id="winnerId" placeholder="player_1" size="10"/></label>
+      <button id="gmJoinBtn" class="secondary">Join as GM</button>
+      <button id="openBuzzBtn">Open Buzz</button>
+      <button id="closeBuzzBtn" class="secondary">Close Buzz</button>
+      <button id="resolveBtn">Resolve</button>
+    </div>
+    <div class="muted" style="margin-top:8px">Para GM: pega Session ID + capability token arriba y usa "Join as GM".</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Estado / Presencia</h2>
+      <div id="presence" class="muted">Sin datos</div>
+      <h2 style="margin-top:12px">Ranking Buzz</h2>
+      <div id="ranking" class="muted">Sin buzz</div>
+      <h2 style="margin-top:12px">Fase</h2>
+      <div id="phase" class="muted">-</div>
+    </div>
+    <div class="card">
+      <h2>Player</h2>
+      <div class="row">
+        <label>Round ID<input id="roundId" value="round_test_1" size="16"/></label>
+      </div>
+      <div style="margin-top:14px">
+        <button id="buzzBtn" class="buzz" disabled>BUZZ</button>
+      </div>
+      <div id="buzzMsg" style="margin-top:10px" class="muted"></div>
+      <p class="muted" style="font-size:12px">El botón solo debería usarse cuando GM abre buzz. El server decide si acepta.</p>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Log</h2>
+    <div id="log"></div>
+  </div>
+</div>
+<script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+<script>
+(() => {
+  let socket = null;
+  let joined = { roomCode:null, sessionId:null, role:null, playerId:null, token:null };
+  const $ = (id)=>document.getElementById(id);
+  const log = (msg, cls='') => { const el=$('log'); const d=document.createElement('div'); d.textContent=`[${new Date().toLocaleTimeString()}] ${msg}`; if(cls) d.className=cls; el.prepend(d); };
+  const setPills = () => { $('room').textContent = `room: ${joined.roomCode||'-'}`; $('rolePill').textContent = `role: ${joined.role||'-'}`; };
+  const renderPresence = (p) => {
+    if(!p){ $('presence').textContent='Sin datos'; return; }
+    const players = (p.players||[]).map(x=>`<li>${x.name} (${x.playerId}) ${x.connected?'🟢':'⚪'}</li>`).join('');
+    $('presence').innerHTML = `<div>GM: ${p.gm?.connected?'🟢':'⚪'} | Displays: ${p.displays?.connectedCount||0}</div><ul>${players||'<li>Sin jugadores</li>'}</ul>`;
+  };
+  const renderRanking = (r) => {
+    if(!r || !r.length){ $('ranking').innerHTML='<span class="muted">Sin buzz</span>'; return; }
+    $('ranking').innerHTML = '<ol>' + r.map(x=>`<li><b>#${x.rank}</b> ${x.playerId} <span class="muted">(${new Date(x.receivedAtServer).toLocaleTimeString()}.${String(x.receivedAtServer%1000).padStart(3,'0')})</span></li>`).join('') + '</ol>';
+  };
+
+  function connect() {
+    const url = $('url').value.trim();
+    const role = $('role').value;
+    const roomCode = $('roomCode').value.trim();
+    const playerId = $('playerId').value.trim() || null;
+    const name = $('name').value.trim() || null;
+    const token = $('token').value.trim() || joined.token || null;
+    if (socket) socket.disconnect();
+    socket = io(url, { transports:['websocket','polling'] });
+    $('conn').textContent = 'connecting...';
+    socket.on('connect', () => {
+      $('conn').textContent = 'connected';
+      log('socket connected ' + socket.id, 'ok');
+      const payload = { roomCode, role, playerId, displayName: name, token };
+      socket.emit('room:join', payload, (ack) => {
+        log('join ack: ' + JSON.stringify(ack));
+        if (ack?.success) {
+          joined = { roomCode: ack.roomCode, sessionId: ack.sessionId, role: ack.role, playerId: ack.playerId, token: ack.issuedToken || token };
+          $('roomCode').value = ack.roomCode;
+          if (ack.issuedToken) { $('token').value = ack.issuedToken; log('token issued (guárdalo para rejoin)', 'ok'); }
+          $('buzzBtn').disabled = !(ack.role === 'player');
+          $('joinMsg').innerHTML = `<span class="ok">Conectado.</span> roomCode=<b>${ack.roomCode}</b> role=${ack.role}`;
+          setPills();
+          if (ack.state?.buzz?.ranking) renderRanking(ack.state.buzz.ranking);
+          if (ack.state?.buzz) $('phase').textContent = ack.state.buzz.open ? `buzz_open (${ack.state.buzz.roundId})` : `buzz_closed (${ack.state.buzz.roundId})`;
+        } else {
+          $('joinMsg').innerHTML = `<span class="bad">Error: ${ack?.error?.code || ''} ${ack?.error?.message || ''}</span>`;
+        }
+      });
+    });
+    socket.on('disconnect', (r)=>{ $('conn').textContent='disconnected'; log('disconnected '+r,'bad'); });
+    socket.on('room:presence', (m)=>{ renderPresence(m.presence); log('presence update'); });
+    socket.on('room:state', (m)=>{ if(m.state?.buzz) { renderRanking(m.state.buzz.ranking); $('phase').textContent = m.state.buzz.open ? `buzz_open (${m.state.buzz.roundId})` : (m.state.buzz.roundId ? `buzz_closed (${m.state.buzz.roundId})` : '-'); } });
+    socket.on('round:phase', (m)=>{ $('phase').textContent = `${m.phase} (${m.roundId})`; log(`phase ${m.phase} ${m.roundId}`); });
+    socket.on('buzz:ranking', (m)=>{ renderRanking(m.ranking); });
+    socket.on('buzz:accepted', (m)=>{ $('buzzMsg').innerHTML = `<span class="ok">BUZZ aceptado. Rank #${m.rank}</span>`; log(`buzz accepted rank ${m.rank}`,'ok'); });
+    socket.on('buzz:rejected', (m)=>{ $('buzzMsg').innerHTML = `<span class="bad">BUZZ rechazado: ${m.code}</span>`; log(`buzz rejected ${m.code}`,'bad'); });
+    socket.on('room:error', (m)=>{ log('room:error '+JSON.stringify(m),'bad'); });
+  }
+
+  $('connectBtn').onclick = connect;
+  $('syncBtn').onclick = () => { if(!socket) return; socket.emit('room:sync', {}, (ack)=>log('sync ack '+JSON.stringify(ack))); };
+  $('buzzBtn').onclick = () => {
+    if(!socket) return;
+    const roundId = $('roundId').value.trim();
+    $('buzzMsg').textContent = 'Enviando buzz...';
+    socket.emit('player:buzz_press', { roundId }, (ack)=>{ if(!ack?.success) $('buzzMsg').innerHTML = `<span class="bad">${ack?.error?.code||'error'}</span>`; });
+  };
+
+  $('gmJoinBtn').onclick = () => {
+    const url = $('url').value.trim();
+    const sessionId = $('sessionId').value.trim();
+    const token = $('token').value.trim();
+    if(!sessionId || !token){ $('joinMsg').innerHTML='<span class="bad">Falta sessionId o GM token</span>'; return; }
+    if (socket) socket.disconnect();
+    socket = io(url, { transports:['websocket','polling'] });
+    $('conn').textContent = 'connecting...';
+    socket.on('connect', () => {
+      $('conn').textContent='connected';
+      socket.emit('room:join', { sessionId, role:'gm', token }, (ack) => {
+        log('gm join ack: ' + JSON.stringify(ack));
+        if (ack?.success) {
+          joined = { roomCode: ack.roomCode, sessionId: ack.sessionId, role:'gm', playerId:null, token };
+          $('roomCode').value = ack.roomCode;
+          $('joinMsg').innerHTML = `<span class="ok">GM conectado.</span> roomCode=<b>${ack.roomCode}</b>`;
+          setPills();
+        } else {
+          $('joinMsg').innerHTML = `<span class="bad">Error GM: ${ack?.error?.code || ''} ${ack?.error?.message || ''}</span>`;
+        }
+      });
+    });
+    socket.on('disconnect', (r)=>{ $('conn').textContent='disconnected'; log('disconnected '+r,'bad'); });
+    socket.on('room:presence', (m)=>{ renderPresence(m.presence); log('presence update'); });
+    socket.on('room:state', (m)=>{ if(m.state?.buzz) { renderRanking(m.state.buzz.ranking); $('phase').textContent = m.state.buzz.open ? `buzz_open (${m.state.buzz.roundId})` : (m.state.buzz.roundId ? `buzz_closed (${m.state.buzz.roundId})` : '-'); } });
+    socket.on('round:phase', (m)=>{ $('phase').textContent = `${m.phase} (${m.roundId})`; log(`phase ${m.phase} ${m.roundId}`); });
+    socket.on('buzz:ranking', (m)=>{ renderRanking(m.ranking); });
+    socket.on('game:resolved', (m)=>{ log('game:resolved ' + JSON.stringify({ok:!!m.result?.success,stateVersion:m.stateVersion}),'ok'); });
+    socket.on('room:error', (m)=>{ log('room:error '+JSON.stringify(m),'bad'); });
+  };
+
+  $('openBuzzBtn').onclick = () => { if(!socket) return; const roundId=$('roundId').value.trim(); socket.emit('gm:buzz_open',{roundId,windowMs:15000},(ack)=>log('buzz_open '+JSON.stringify(ack))); };
+  $('closeBuzzBtn').onclick = () => { if(!socket) return; const roundId=$('roundId').value.trim(); socket.emit('gm:buzz_close',{roundId},(ack)=>log('buzz_close '+JSON.stringify(ack))); };
+  $('resolveBtn').onclick = () => { if(!socket) return; const roundId=$('roundId').value.trim(); const winnerId=$('winnerId').value.trim()||null; socket.emit('gm:resolve',{roundId,winnerId,idempotencyKey:`ui_${Date.now()}`},(ack)=>log('resolve '+JSON.stringify(ack))); };
+})();
+</script>
+</body>
+</html>
