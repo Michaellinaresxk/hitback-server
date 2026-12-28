@@ -42,6 +42,7 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
 
   async function handleJoin(payload = {}, callback) {
     try {
+      console.log('[realtime] join request', { role: payload.role, roomCode: payload.roomCode, sessionId: payload.sessionId, playerId: payload.playerId });
       const result = await joinRoom.execute({
         sessionId: payload.sessionId,
         roomCode: payload.roomCode,
@@ -53,6 +54,7 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
       });
 
       const { room, session, role, issuedToken, playerId, state } = result;
+      console.log('[realtime] join ok', { role, roomCode: room.roomCode, sessionId: room.sessionId, playerId });
 
       socket.data.sessionId = room.sessionId;
       socket.data.roomCode = room.roomCode;
