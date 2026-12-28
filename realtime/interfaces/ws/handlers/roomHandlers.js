@@ -20,8 +20,9 @@ function ackOk(callback, payload = {}) {
 }
 
 function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState, roomRepository }) {
+  const roomChannel = (room) => `room:${room.roomCode}`;
   const emitPresence = (room) => {
-    io.to(room.sessionId).emit('room:presence', {
+    io.to(roomChannel(room)).emit('room:presence', {
       sessionId: room.sessionId,
       roomCode: room.roomCode,
       stateVersion: room.stateVersion,
@@ -30,10 +31,8 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
   };
 
   const emitRoomState = (room, sessionGateway, session) => {
-    // Per-socket tailored state; easiest is to emit public state to room and gm/player-specific states individually.
-    // For MVP we emit a public state to everyone; GM can also request sync for gm state.
-    const publicState = sessionGateway.buildPublicState(session, room);
-    io.to(room.sessionId).emit('room:state', {
+    const publicState = session ? sessionGateway.buildPublicState(session, room) : { roomCode: room.roomCode, sessionId: room.sessionId, status: 'lobby', players: [] };
+    io.to(roomChannel(room)).emit('room:state', {
       sessionId: room.sessionId,
       roomCode: room.roomCode,
       stateVersion: room.stateVersion,
@@ -61,6 +60,7 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
       socket.data.playerId = playerId || null;
 
       socket.join(room.sessionId);
+      socket.join(`room:${room.roomCode}`);
 
       // Send tailored state to this socket
       socket.emit('room:state', {

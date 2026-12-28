@@ -23,7 +23,7 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
     if (!session) return;
     room.nextStateVersion();
     const publicState = sessionGateway.buildPublicState(session, room);
-    io.to(room.sessionId).emit('room:state', { sessionId: room.sessionId, roomCode: room.roomCode, stateVersion: room.stateVersion, publicState });
+    io.to(`room:${room.roomCode}`).emit('room:state', { sessionId: room.sessionId, roomCode: room.roomCode, stateVersion: room.stateVersion, publicState });
   }
 
   function resolveSessionId() {
@@ -72,7 +72,7 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
         idempotencyKey: payload.idempotencyKey || null,
       });
 
-      io.to(room.sessionId).emit('game:resolved', {
+      io.to(`room:${room.roomCode}`).emit('game:resolved', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
         stateVersion: room.stateVersion,
@@ -81,7 +81,7 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
         publicState,
       });
 
-      io.to(room.sessionId).emit('room:state', {
+      io.to(`room:${room.roomCode}`).emit('room:state', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
         stateVersion: room.stateVersion,

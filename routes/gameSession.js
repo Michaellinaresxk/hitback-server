@@ -101,13 +101,14 @@ async function broadcastRealtime(req, sessionId) {
     if (!session) return;
     room.nextStateVersion();
     const publicState = realtime.sessionGateway.buildPublicState(session, room);
-    realtime.io.to(room.sessionId).emit('room:state', {
+    const channel = `room:${room.roomCode}`;
+    realtime.io.to(channel).emit('room:state', {
       sessionId: room.sessionId,
       roomCode: room.roomCode,
       stateVersion: room.stateVersion,
       publicState,
     });
-    realtime.io.to(room.sessionId).emit('room:presence', {
+    realtime.io.to(channel).emit('room:presence', {
       sessionId: room.sessionId,
       roomCode: room.roomCode,
       stateVersion: room.stateVersion,

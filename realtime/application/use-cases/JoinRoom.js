@@ -12,8 +12,10 @@ class JoinRoom {
       throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'Invalid role');
     }
 
-    const lookup = sessionId || roomCode;
-    let room = this.roomRepository.findByCodeOrSessionId(lookup);
+    // Prefer roomCode lookup when provided (web lobby flow), fallback to sessionId
+    let room = null;
+    if (roomCode) room = this.roomRepository.findByCodeOrSessionId(roomCode);
+    if (!room && sessionId) room = this.roomRepository.findByCodeOrSessionId(sessionId);
 
     // GM can create room by sessionId (source of truth is existing session)
     let session = null;

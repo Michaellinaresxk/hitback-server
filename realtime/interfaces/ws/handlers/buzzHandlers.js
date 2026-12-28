@@ -45,7 +45,7 @@ function registerBuzzHandlers({ io, socket, roomRepository, sessionGateway, open
         windowMs: payload.windowMs ?? 15000,
       });
 
-      io.to(room.sessionId).emit('round:phase', {
+      io.to(`room:${room.roomCode}`).emit('round:phase', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
         stateVersion: room.stateVersion,
@@ -54,7 +54,7 @@ function registerBuzzHandlers({ io, socket, roomRepository, sessionGateway, open
         openAt: window.openAt,
         closeAt: window.closeAt,
       });
-      io.to(room.sessionId).emit('buzz:ranking', {
+      io.to(`room:${room.roomCode}`).emit('buzz:ranking', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
         stateVersion: room.stateVersion,
@@ -78,7 +78,7 @@ function registerBuzzHandlers({ io, socket, roomRepository, sessionGateway, open
         roundId: payload.roundId || roomRepository.getBySessionId(socket.data.sessionId)?.currentRoundId,
       });
 
-      io.to(room.sessionId).emit('round:phase', {
+      io.to(`room:${room.roomCode}`).emit('round:phase', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
         stateVersion: room.stateVersion,
@@ -87,7 +87,7 @@ function registerBuzzHandlers({ io, socket, roomRepository, sessionGateway, open
         openAt: window.openAt,
         closeAt: window.closeAt,
       });
-      io.to(room.sessionId).emit('buzz:ranking', {
+      io.to(`room:${room.roomCode}`).emit('buzz:ranking', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
         stateVersion: room.stateVersion,
@@ -123,7 +123,7 @@ function registerBuzzHandlers({ io, socket, roomRepository, sessionGateway, open
         receivedAtServer: entry.receivedAtServer,
       };
       socket.emit('buzz:accepted', accepted);
-      io.to(room.sessionId).emit('buzz:ranking', {
+      io.to(`room:${room.roomCode}`).emit('buzz:ranking', {
         sessionId: room.sessionId,
         roomCode: room.roomCode,
         stateVersion: room.stateVersion,
