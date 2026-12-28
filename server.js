@@ -180,6 +180,14 @@ app.get('/api/v2/game/realtime/health', (req, res) => {
   }, 'Realtime service is running');
 });
 
+// Create room code (lobby, no session yet). GM binds session later via WS.
+app.post('/api/v2/game/realtime/room', (req, res) => {
+  const realtime = app.locals.realtime;
+  if (!realtime) return res.status(503).json({ success: false, error: 'Realtime not ready' });
+  const room = realtime.roomRepository.createRoomCode();
+  res.json({ success: true, roomCode: room.roomCode });
+});
+
 // ========================================
 // RUTA DE BIENVENIDA
 // ========================================

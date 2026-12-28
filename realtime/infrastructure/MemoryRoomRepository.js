@@ -10,7 +10,7 @@ function makeRoomCode() {
 class MemoryRoomRepository {
   constructor() {
     this.bySessionId = new Map();
-    this.sessionIdByRoomCode = new Map();
+    this.byRoomCode = new Map();
   }
 
   getBySessionId(sessionId) {
@@ -18,9 +18,7 @@ class MemoryRoomRepository {
   }
 
   getByRoomCode(roomCode) {
-    const sessionId = this.sessionIdByRoomCode.get(String(roomCode || '').toUpperCase());
-    if (!sessionId) return null;
-    return this.bySessionId.get(sessionId) || null;
+    return this.byRoomCode.get(String(roomCode || '').toUpperCase()) || null;
   }
 
   findByCodeOrSessionId(codeOrSessionId) {
@@ -33,11 +31,27 @@ class MemoryRoomRepository {
     if (existing) return existing;
 
     let roomCode = makeRoomCode();
-    while (this.sessionIdByRoomCode.has(roomCode)) roomCode = makeRoomCode();
+    while (this.byRoomCode.has(roomCode)) roomCode = makeRoomCode();
 
     const room = new Room({ sessionId, roomCode });
     this.bySessionId.set(sessionId, room);
-    this.sessionIdByRoomCode.set(roomCode, sessionId);
+    this.byRoomCode.set(roomCode, room);
+    return room;
+  }
+
+  createRoomCode() {
+    let roomCode = makeRoomCode();
+    while (this.byRoomCode.has(roomCode)) roomCode = makeRoomCode();
+    const room = new Room({ sessionId: null, roomCode });
+    this.byRoomCode.set(roomCode, room);
+    return room;
+  }
+
+  bindSession(roomCode, sessionId) {
+    const room = this.getByRoomCode(roomCode);
+    if (!room) return null;
+    room.sessionId = sessionId;
+    this.bySessionId.set(sessionId, room);
     return room;
   }
 
@@ -46,7 +60,7 @@ class MemoryRoomRepository {
   }
 
   list() {
-    return Array.from(this.bySessionId.values()).map((r) => ({
+    return Array.from(this.byRoomCode.values()).map((r) => ({
       sessionId: r.sessionId,
       roomCode: r.roomCode,
       status: r.status,

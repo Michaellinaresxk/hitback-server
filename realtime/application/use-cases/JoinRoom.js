@@ -18,21 +18,29 @@ class JoinRoom {
     // GM can create room by sessionId (source of truth is existing session)
     let session = null;
     if (sessionId) session = await this.sessionGateway.getSession(sessionId);
-    if (!session && room) session = await this.sessionGateway.getSession(room.sessionId);
+    if (!session && room?.sessionId) session = await this.sessionGateway.getSession(room.sessionId);
 
-    if (!session) {
-      throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Session/room not found');
+    // If GM joins by roomCode and provides sessionId, bind that session to the room.
+    if (role === 'gm' && room && sessionId && session && room.sessionId !== session.id) {
+      room = this.roomRepository.bindSession(room.roomCode, session.id) || room;
     }
 
-    if (!room) {
+    if (!room && session) {
       room = this.roomRepository.getOrCreateForSession(session.id);
     }
 
+    // Allow lobby room (no session yet) for display/player/gm waiting
+    if (!room) {
+      throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Session/room not found');
+    }
+
     if (role === 'gm') {
-      // MVP: allow GM join by room/session code without token (UX simplificada).
-      // Si se provee token, se valida.
-      if (token && !this.sessionGateway.verifyGmToken(session.id, token)) {
+      // MVP: code-only UX. If token provided, validate it when session exists.
+      if (token && session && !this.sessionGateway.verifyGmToken(session.id, token)) {
         throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Invalid GM token');
+      }
+      if (sessionId && !session) {
+        throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Session not found');
       }
       room.connectGm(socketId);
       room.nextStateVersion();
@@ -42,17 +50,26 @@ class JoinRoom {
         role,
         issuedToken: null,
         playerId: null,
-        state: this.sessionGateway.buildGmState(session, room),
+        state: session ? this.sessionGateway.buildGmState(session, room) : { roomCode: room.roomCode, sessionId: room.sessionId, status: 'lobby' },
       };
     }
 
+    if (!session) {
+      // room exists (lobby) but no session bound yet
+      if (role === 'display') {
+        const issuedToken = token || randomToken(18);
+        room.connectDisplay({ socketId, displayTokenHash: hashToken(issuedToken) });
+        room.nextStateVersion();
+        return { room, session: null, role, issuedToken: token ? null : issuedToken, playerId: null, state: { roomCode: room.roomCode, sessionId: null, status: 'lobby', players: [] } };
+      }
+      throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Session not bound yet. GM must connect first.');
+    }
+
     if (role === 'display') {
-      // display token optional on first join; if provided, must match any known display OR be accepted as first-seen? Keep simple: issue on first join.
       let issuedToken = null;
       let displayTokenHash = null;
       if (token) {
         displayTokenHash = hashToken(token);
-        // token is accepted (MVP). If we later persist, verify.
       } else {
         issuedToken = randomToken(18);
         displayTokenHash = hashToken(issuedToken);
@@ -87,7 +104,6 @@ class JoinRoom {
         throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Invalid player token');
       }
     } else {
-      // first join (or room memory lost). If token provided, accept and bind; else issue.
       if (token) {
         playerTokenHash = hashToken(token);
       } else {
