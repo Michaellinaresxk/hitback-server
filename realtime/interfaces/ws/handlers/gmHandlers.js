@@ -120,6 +120,37 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 
+  socket.on('gm:backstage_discard', async (payload = {}, callback) => {
+    try {
+      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const result = await persistMutation(sessionId, () => gameService.discardBackstageCard(sessionId, payload.playerId || null));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo descartar');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:reaction_use', async (payload = {}, callback) => {
+    try {
+      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const command = {
+        sourcePlayerId: payload.sourcePlayerId,
+        cardType: payload.cardType,
+        targetPlayerId: payload.targetPlayerId || null,
+        payload: payload.payload || {},
+        idempotencyKey: payload.idempotencyKey,
+      };
+      const result = await persistMutation(sessionId, () => gameService.applyReactionCard(sessionId, command, { idempotencyKey: command.idempotencyKey }));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo usar la carta');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
   socket.on('gm:resolve', async (payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
