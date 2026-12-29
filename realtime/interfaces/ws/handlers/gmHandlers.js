@@ -104,11 +104,16 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
 
   socket.on('gm:city_decision', async (payload = {}, callback) => {
     try {
-      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      if (!['gm', 'display', 'player'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Not authorized');
       const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      // player can only decide for themselves
+      const actorPlayerId = socket.data?.role === 'player' ? socket.data?.playerId : (payload.playerId || null);
+      if (socket.data?.role === 'player' && payload.playerId && payload.playerId !== socket.data?.playerId) {
+        throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Player can only resolve own city decision');
+      }
       const command = {
-        playerId: payload.playerId,
+        playerId: payload.playerId || actorPlayerId,
         position: Number(payload.position),
         choice: payload.choice,
         idempotencyKey: payload.idempotencyKey,
@@ -122,9 +127,14 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
 
   socket.on('gm:backstage_discard', async (payload = {}, callback) => {
     try {
-      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      if (!['gm', 'display', 'player'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Not authorized');
       const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      if (socket.data?.role === 'player') {
+        const session = await gameService.getSession(sessionId);
+        const bc = session?.backstageCard;
+        if (!bc || bc.playerId !== socket.data?.playerId) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Only card owner can discard');
+      }
       const result = await persistMutation(sessionId, () => gameService.discardBackstageCard(sessionId, payload.playerId || null));
       if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo descartar');
       await broadcastState(sessionId);
@@ -134,11 +144,14 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
 
   socket.on('gm:reaction_use', async (payload = {}, callback) => {
     try {
-      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      if (!['gm', 'display', 'player'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Not authorized');
       const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      if (socket.data?.role === 'player' && payload.sourcePlayerId && payload.sourcePlayerId !== socket.data?.playerId) {
+        throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Only card owner can use card');
+      }
       const command = {
-        sourcePlayerId: payload.sourcePlayerId,
+        sourcePlayerId: payload.sourcePlayerId || socket.data?.playerId,
         cardType: payload.cardType,
         targetPlayerId: payload.targetPlayerId || null,
         payload: payload.payload || {},
