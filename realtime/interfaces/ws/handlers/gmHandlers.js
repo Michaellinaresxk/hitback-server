@@ -102,6 +102,24 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 
+  socket.on('gm:city_decision', async (payload = {}, callback) => {
+    try {
+      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const command = {
+        playerId: payload.playerId,
+        position: Number(payload.position),
+        choice: payload.choice,
+        idempotencyKey: payload.idempotencyKey,
+      };
+      const result = await persistMutation(sessionId, () => gameService.resolveCityDecision(sessionId, command, { idempotencyKey: command.idempotencyKey }));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo resolver la decisión');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
   socket.on('gm:resolve', async (payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
