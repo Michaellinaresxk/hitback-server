@@ -1,6 +1,7 @@
 const { Server } = require('socket.io');
 const MemoryRoomRepository = require('./infrastructure/MemoryRoomRepository');
 const SessionGateway = require('./infrastructure/SessionGateway');
+const RoomPersistence = require('./infrastructure/RoomPersistence');
 const JoinRoom = require('./application/use-cases/JoinRoom');
 const RejoinRoom = require('./application/use-cases/RejoinRoom');
 const SyncRoomState = require('./application/use-cases/SyncRoomState');
@@ -27,7 +28,8 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
     pingInterval: 25000,
   });
 
-  const roomRepository = new MemoryRoomRepository();
+  const roomRepository = new MemoryRoomRepository({ persistence: new RoomPersistence() });
+  roomRepository.hydrate().catch((err) => console.warn('[realtime] hydrate failed:', err.message));
   const sessionGateway = new SessionGateway(gameService);
 
   const joinRoom = new JoinRoom({ roomRepository, sessionGateway });

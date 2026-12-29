@@ -46,6 +46,7 @@ class JoinRoom {
       }
       room.connectGm(socketId);
       room.nextStateVersion();
+      this.roomRepository.persist(room);
       return {
         room,
         session,
@@ -62,6 +63,7 @@ class JoinRoom {
         const issuedToken = token || randomToken(18);
         room.connectDisplay({ socketId, displayTokenHash: hashToken(issuedToken) });
         room.nextStateVersion();
+        this.roomRepository.persist(room);
         return { room, session: null, role, issuedToken: token ? null : issuedToken, playerId: null, state: { roomCode: room.roomCode, sessionId: null, status: 'lobby', players: [] } };
       }
       throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Session not bound yet. GM must connect first.');
@@ -78,6 +80,7 @@ class JoinRoom {
       }
       room.connectDisplay({ socketId, displayTokenHash });
       room.nextStateVersion();
+      this.roomRepository.persist(room);
       return {
         room,
         session,
@@ -121,6 +124,7 @@ class JoinRoom {
       playerTokenHash,
     });
     room.nextStateVersion();
+    this.roomRepository.persist(room);
 
     return {
       room,

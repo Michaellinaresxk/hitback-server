@@ -70,6 +70,27 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 
+  socket.on('gm:release_player', async (payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = resolveSessionId();
+      const room = sessionId ? roomRepository.getBySessionId(sessionId) : roomRepository.findByCodeOrSessionId(socket.data?.roomCode);
+      if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
+      const playerId = payload.playerId;
+      if (!playerId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'playerId required');
+      room.releasePlayer(playerId);
+      if (roomRepository.persist) roomRepository.persist(room);
+      await broadcastState(sessionId);
+      io.to(`room:${room.roomCode}`).emit('room:presence', {
+        sessionId: room.sessionId,
+        roomCode: room.roomCode,
+        stateVersion: room.stateVersion,
+        presence: room.presence(),
+      });
+      return ackOk(callback, { ok: true, playerId });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
   socket.on('gm:tour_show_venue', async (_payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
@@ -78,6 +99,55 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
       if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
       io.to(`room:${room.roomCode}`).emit('tour:show_venue', { roomCode: room.roomCode });
       return ackOk(callback, { ok: true });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:city_decision', async (payload = {}, callback) => {
+    try {
+      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const command = {
+        playerId: payload.playerId,
+        position: Number(payload.position),
+        choice: payload.choice,
+        idempotencyKey: payload.idempotencyKey,
+      };
+      const result = await persistMutation(sessionId, () => gameService.resolveCityDecision(sessionId, command, { idempotencyKey: command.idempotencyKey }));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo resolver la decisión');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:backstage_discard', async (payload = {}, callback) => {
+    try {
+      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const result = await persistMutation(sessionId, () => gameService.discardBackstageCard(sessionId, payload.playerId || null));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo descartar');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:reaction_use', async (payload = {}, callback) => {
+    try {
+      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const command = {
+        sourcePlayerId: payload.sourcePlayerId,
+        cardType: payload.cardType,
+        targetPlayerId: payload.targetPlayerId || null,
+        payload: payload.payload || {},
+        idempotencyKey: payload.idempotencyKey,
+      };
+      const result = await persistMutation(sessionId, () => gameService.applyReactionCard(sessionId, command, { idempotencyKey: command.idempotencyKey }));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo usar la carta');
+      await broadcastState(sessionId);
+      return ackOk(callback, { result });
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 

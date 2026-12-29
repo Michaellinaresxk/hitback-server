@@ -77,6 +77,20 @@ class Room {
     return this.players.get(playerId) || null;
   }
 
+  releasePlayer(playerId) {
+    const existing = this.players.get(playerId);
+    if (!existing) return false;
+    this.players.set(playerId, {
+      ...existing,
+      playerTokenHash: null,
+      connected: false,
+      socketId: null,
+      lastSeenAt: Date.now(),
+    });
+    this.nextStateVersion();
+    return true;
+  }
+
   presence() {
     return {
       gm: { connected: this.gm.connected },
