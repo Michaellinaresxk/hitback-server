@@ -1134,12 +1134,11 @@ class GameSessionService {
         }
       }
 
-      // City decision (hype) - only when not finished and not backstage.
+      // City decision (hype) - always on landing (core tour flow). Backstage can follow after.
       if (winnerId) {
         const winner = this._getPlayer(session, winnerId);
         const canDecide = !!(
           winner &&
-          !session.backstageCard &&
           hasCityDecision(session, winner.boardPosition)
         );
         if (canDecide) {

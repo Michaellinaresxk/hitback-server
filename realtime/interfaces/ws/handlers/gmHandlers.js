@@ -70,6 +70,27 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 
+  socket.on('gm:release_player', async (payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = resolveSessionId();
+      const room = sessionId ? roomRepository.getBySessionId(sessionId) : roomRepository.findByCodeOrSessionId(socket.data?.roomCode);
+      if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
+      const playerId = payload.playerId;
+      if (!playerId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'playerId required');
+      room.releasePlayer(playerId);
+      if (roomRepository.persist) roomRepository.persist(room);
+      await broadcastState(sessionId);
+      io.to(`room:${room.roomCode}`).emit('room:presence', {
+        sessionId: room.sessionId,
+        roomCode: room.roomCode,
+        stateVersion: room.stateVersion,
+        presence: room.presence(),
+      });
+      return ackOk(callback, { ok: true, playerId });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
   socket.on('gm:tour_show_venue', async (_payload = {}, callback) => {
     try {
       if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');

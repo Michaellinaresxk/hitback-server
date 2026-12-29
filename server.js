@@ -188,6 +188,53 @@ app.post('/api/v2/game/realtime/room', (req, res) => {
   res.json({ success: true, roomCode: room.roomCode });
 });
 
+// Public room roster for player join (no tokens). Players use this to "claim" their name.
+app.get('/api/v2/game/realtime/room/:code', async (req, res) => {
+  try {
+    const realtime = app.locals.realtime;
+    if (!realtime) return res.status(503).json({ success: false, error: 'Realtime not ready' });
+    const code = String(req.params.code || '').toUpperCase().trim();
+    const room = realtime.roomRepository.findByCodeOrSessionId(code);
+    if (!room) return res.status(404).json({ success: false, error: 'Room not found' });
+
+    let players = [];
+    let sessionStatus = null;
+    let sessionBound = Boolean(room.sessionId);
+    if (room.sessionId) {
+      const session = await realtime.sessionGateway.getSession(room.sessionId);
+      if (session) {
+        sessionStatus = session.status;
+        players = (session.players || []).map((p) => {
+          const rp = room.getPlayer(p.id);
+          return {
+            id: p.id,
+            name: p.name,
+            connected: Boolean(rp?.connected),
+            claimed: Boolean(rp?.playerTokenHash),
+            score: p.score ?? 0,
+          };
+        });
+      }
+    }
+
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      success: true,
+      room: {
+        roomCode: room.roomCode,
+        sessionId: room.sessionId,
+        sessionBound,
+        status: sessionStatus || (sessionBound ? 'unknown' : 'lobby'),
+        gmConnected: Boolean(room.gm?.connected),
+        players,
+      },
+    });
+  } catch (error) {
+    console.error('❌ Error getting realtime room:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
 // ========================================
 // RUTA DE BIENVENIDA
 // ========================================
