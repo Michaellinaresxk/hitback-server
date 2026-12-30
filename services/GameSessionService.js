@@ -645,6 +645,9 @@ class GameSessionService {
     if (!session.currentRound) {
       return { success: false, error: 'La ronda ya fue resuelta. Otro jugador ganó primero.', roundResolved: true };
     }
+    if (session.currentRound.status === 'betting') {
+      return { success: false, error: 'La ronda está en sala de espera' };
+    }
 
     const idempotencyKey = options.idempotencyKey || null;
     const idem = this._idempotencyGuard(session, 'reveal', idempotencyKey, { winnerId, scoreModifiers });
@@ -2059,7 +2062,10 @@ class GameSessionService {
       },
       bets: {},
       startedAt: new Date().toISOString(),
-      status: 'playing',
+      status:
+        session.config?.playMode === 'digital' && session.round >= 2
+          ? 'betting'
+          : 'playing',
     };
 
     session.usedTrackIds.push(track.id);
@@ -2090,6 +2096,46 @@ class GameSessionService {
         hypeRoundsLeft: p.hypeRoundsLeft ?? null,
         availableTokens: [...p.availableTokens], stats: { ...p.stats }, effects: { ...p.effects },
       })),
+    };
+  }
+
+  startRound(sessionId) {
+    const session = this.sessions.get(sessionId);
+    if (!session) {
+      return { success: false, error: 'Sesión no encontrada' };
+    }
+    if (session.status !== 'playing') {
+      return { success: false, error: 'El juego no está en curso' };
+    }
+    if (!session.currentRound) {
+      return { success: false, error: 'No hay ronda activa' };
+    }
+
+    const round = session.currentRound;
+    if (round.status === 'playing') {
+      return {
+        success: true,
+        alreadyPlaying: true,
+        round: { number: round.roundNumber, status: round.status },
+        session: this._sanitizeSession(session),
+      };
+    }
+    if (round.status !== 'betting') {
+      return { success: false, error: 'La ronda no está en sala de espera' };
+    }
+
+    round.status = 'playing';
+    round.startedAt = new Date().toISOString();
+
+    return {
+      success: true,
+      round: {
+        number: round.roundNumber,
+        status: round.status,
+        track: round.track,
+        question: round.question,
+      },
+      session: this._sanitizeSession(session),
     };
   }
 
@@ -2144,6 +2190,9 @@ class GameSessionService {
       return { success: false, error: 'No hay ronda activa' };
     }
     const round = session.currentRound;
+    if (round.status === 'betting') {
+      return { success: false, error: 'La ronda está en sala de espera' };
+    }
     if (round.status === 'resolved') {
       return { success: false, error: 'La ronda ya fue resuelta' };
     }
@@ -2218,6 +2267,10 @@ class GameSessionService {
       return { success: false, error: 'No hay ronda activa' };
     }
 
+    if (session.config?.playMode === 'digital' && session.currentRound.status !== 'betting') {
+      return { success: false, error: 'Las apuestas solo se permiten en la sala de espera' };
+    }
+
     const player = session.players.find((p) => p.id === playerId);
     if (!player) {
       return { success: false, error: 'Jugador no encontrado' };
@@ -2229,6 +2282,22 @@ class GameSessionService {
 
     if (!Number.isInteger(tokenValue)) {
       return { success: false, error: 'El valor de apuesta debe ser un token válido' };
+    }
+
+    // "No apostar" (solo decisión explícita): no consume token.
+    if (tokenValue === 0) {
+      if (session.config?.playMode !== 'digital' || session.currentRound.status !== 'betting') {
+        return { success: false, error: 'No apostar solo está disponible en la sala de espera' };
+      }
+      session.currentRound.bets[playerId] = {
+        tokenValue: 0,
+        usedAt: new Date().toISOString(),
+      };
+      return {
+        success: true,
+        bet: { tokens: 0, multiplier: 0 },
+        playerTokens: player.availableTokens.length,
+      };
     }
 
     if (!player.availableTokens.includes(tokenValue)) {

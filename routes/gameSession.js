@@ -218,6 +218,25 @@ router.post('/session/:id/round', async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════
+// ▶️ EMPEZAR RONDA (salir de sala de espera)
+// ═══════════════════════════════════════════════════════════
+
+/**
+ * POST /api/v2/game/session/:id/round/start
+ * Inicia la ronda cuando está en betting (sala de espera)
+ */
+router.post('/session/:id/round/start', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await persistMutation(id, () => gameService.startRound(id));
+    if (result.success) await broadcastRealtime(req, id);
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (error) {
+    sendRouteError(res, '❌ Error iniciando ronda:', error);
+  }
+});
+
+// ═══════════════════════════════════════════════════════════
 // 🎰 REGISTRAR APUESTA
 // ═══════════════════════════════════════════════════════════
 
@@ -234,20 +253,22 @@ router.post('/session/:id/round', async (req, res) => {
 router.post('/session/:id/bet', async (req, res) => {
   try {
     const { id } = req.params;
-    const { playerId, tokens } = req.body;
+    const { playerId, tokens, tokenValue } = req.body;
+    const betValue = tokenValue ?? tokens;
 
-    if (!playerId || tokens === undefined) {
+    if (!playerId || betValue === undefined) {
       return res.status(400).json({
         success: false,
         error: 'playerId y tokens son requeridos',
       });
     }
 
-    console.log(`🎰 Apuesta: sesión ${id}, jugador ${playerId}, tokens ${tokens}`);
+    console.log(`🎰 Apuesta: sesión ${id}, jugador ${playerId}, tokens ${betValue}`);
 
     const result = await persistMutation(id, () =>
-      gameService.placeBet(id, playerId, tokens),
+      gameService.placeBet(id, playerId, betValue),
     );
+    if (result.success) await broadcastRealtime(req, id);
 
     res.status(result.success ? 200 : 400).json(result);
   } catch (error) {

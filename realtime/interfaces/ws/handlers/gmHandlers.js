@@ -54,6 +54,24 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
       if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo crear ronda');
       await broadcastState(sessionId);
       const room = roomRepository.getBySessionId(sessionId);
+      const session = await sessionGateway.getSession(sessionId);
+      const roundStatus = session?.currentRound?.status;
+      if (room && roundStatus !== 'betting') {
+        io.to(`room:${room.roomCode}`).emit('round:audio_play', { roomCode: room.roomCode, roundNumber: result?.round?.number });
+      }
+      return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:start_round', async (_payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const sessionId = resolveSessionId();
+      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
+      const result = await persistMutation(sessionId, () => gameService.startRound(sessionId));
+      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo iniciar la ronda');
+      await broadcastState(sessionId);
+      const room = roomRepository.getBySessionId(sessionId);
       if (room) io.to(`room:${room.roomCode}`).emit('round:audio_play', { roomCode: room.roomCode, roundNumber: result?.round?.number });
       return ackOk(callback, { result });
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
@@ -65,6 +83,10 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
       const sessionId = resolveSessionId();
       const room = sessionId ? roomRepository.getBySessionId(sessionId) : roomRepository.findByCodeOrSessionId(socket.data?.roomCode);
       if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
+      const session = sessionId ? await sessionGateway.getSession(sessionId) : null;
+      if (session?.currentRound?.status === 'betting') {
+        throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No se puede reproducir audio en sala de espera');
+      }
       io.to(`room:${room.roomCode}`).emit('round:audio_play', { roomCode: room.roomCode });
       return ackOk(callback, { ok: true });
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }

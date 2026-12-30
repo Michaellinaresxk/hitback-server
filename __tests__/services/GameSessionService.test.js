@@ -344,6 +344,7 @@ describe('GameSessionService contracts used by Expo', () => {
       const live = service.sessions.get(session.id);
       live.players[0].boardPosition = 2;
       await service.nextRound(session.id);
+      service.startRound(session.id);
       expect(service.revealAnswer(session.id).results.backstage).toBeNull();
       expect(live.backstageCard).toBeNull();
     });
@@ -489,6 +490,7 @@ describe('GameSessionService contracts used by Expo', () => {
 
       // nextRound expira efectos de la ronda que termina, no los que empiezan.
       await service.nextRound(session.id);
+      service.startRound(session.id);
       expect(live.activeEffects[0].status).toBe('active');
       expect(live.players[1].effects.isFrozen).toBe(true);
       expect(service.revealAnswer(session.id, 'player_2')).toMatchObject({
@@ -498,6 +500,7 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(service.revealAnswer(session.id, 'player_1').success).toBe(true);
 
       await service.nextRound(session.id);
+      service.startRound(session.id);
       expect(live.activeEffects[0].status).toBe('expired');
       expect(service.revealAnswer(session.id, 'player_2').success).toBe(true);
     });
@@ -567,6 +570,7 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(live.players[0].effects.isFrozen).toBe(false);
 
       await service.nextRound(session.id);
+      service.startRound(session.id);
       expect(live.players[0].effects.isFrozen).toBe(true);
       expect(live.players[1].effects.isFrozen).toBe(false);
       expect(service.revealAnswer(session.id, 'player_1')).toMatchObject({
@@ -829,6 +833,176 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(res.success).toBe(true);
       expect(res.session.awards).toHaveLength(2);
       expect(res.session.awards.every((a) => a.awardId && a.playerId)).toBe(true);
+    });
+  });
+
+  describe('Streaming betting room', () => {
+    const createDigitalSession = (players = ['Ada', 'Lin', 'Mia']) =>
+      service.createSession({
+        playMode: 'digital',
+        players,
+        worldTourRoutes: createTestRoutes(players.length),
+      });
+
+    test('ronda 1 en digital va a playing; ronda 2 entra en betting', async () => {
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+
+      const r1 = await service.nextRound(session.id);
+      expect(r1.success).toBe(true);
+      expect(service.sessions.get(session.id).currentRound.status).toBe('playing');
+
+      service.revealAnswer(session.id, 'player_1');
+      const r2 = await service.nextRound(session.id);
+      expect(r2.success).toBe(true);
+      const round2 = service.sessions.get(session.id).currentRound;
+      expect(round2.status).toBe('betting');
+      expect(round2.roundNumber).toBe(2);
+    });
+
+    test('en vinilo la ronda 2 sigue siendo playing', async () => {
+      const { session } = createSession(service, { players: ['Ada', 'Lin'] });
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, 'player_1');
+      await service.nextRound(session.id);
+      expect(service.sessions.get(session.id).currentRound.status).toBe('playing');
+    });
+
+    test('en betting el estado público no contiene pregunta, opciones ni audio pero sí bets y availableTokens', async () => {
+      const SessionGateway = require('../../realtime/infrastructure/SessionGateway');
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, 'player_1');
+      await service.nextRound(session.id);
+
+      const real = service.sessions.get(session.id);
+      // Internal round keeps data prepared
+      expect(real.currentRound.question.text).toBeTruthy();
+      expect(real.currentRound.track.audioUrl).toBeTruthy();
+
+      const gateway = new SessionGateway(service);
+      const pub = gateway.buildPublicState(real, { roomCode: 'ABC123', getPlayer: () => null });
+      expect(pub.currentRound.status).toBe('betting');
+      expect(pub.currentRound.question).toBeNull();
+      expect(pub.currentRound.track).toBeNull();
+      expect(pub.currentRound.bets).toEqual({});
+      expect(pub.players[0].availableTokens).toEqual([1, 2, 3]);
+    });
+
+    test('responder o revelar en betting se rechaza', async () => {
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, 'player_1');
+      await service.nextRound(session.id);
+
+      const answer = service.submitPlayerAnswer(session.id, 'player_1', { optionId: 'A', text: 'Test Track' });
+      expect(answer.success).toBe(false);
+      expect(answer.error).toMatch(/sala de espera/i);
+
+      const reveal = service.revealAnswer(session.id, 'player_1');
+      expect(reveal.success).toBe(false);
+      expect(reveal.error).toMatch(/sala de espera/i);
+    });
+
+    test('acertar con token 3 en una pregunta de 1 punto da 4 fans', async () => {
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, null); // ronda 1 sin ganador
+      await service.nextRound(session.id); // ronda 2 -> betting
+
+      const bet = service.placeBet(session.id, 'player_1', 3);
+      expect(bet.success).toBe(true);
+      expect(bet.bet.tokens).toBe(3);
+
+      const started = service.startRound(session.id);
+      expect(started.success).toBe(true);
+      expect(service.sessions.get(session.id).currentRound.status).toBe('playing');
+
+      const reveal = service.revealAnswer(session.id, 'player_1');
+      expect(reveal.success).toBe(true);
+      expect(reveal.results.pointsAwarded).toBe(4);
+
+      const ada = service.sessions.get(session.id).players.find((p) => p.id === 'player_1');
+      expect(ada.score).toBe(4);
+      expect(ada.availableTokens).toEqual([1, 2]);
+    });
+
+    test('perder con token lo consume; "No apostar" no consume nada', async () => {
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, null);
+      await service.nextRound(session.id); // betting
+
+      expect(service.placeBet(session.id, 'player_1', 2).success).toBe(true); // apuesta y pierde
+      expect(service.placeBet(session.id, 'player_2', 0).success).toBe(true); // no apostar
+      service.startRound(session.id);
+
+      service.revealAnswer(session.id, null); // nadie gana
+
+      const real = service.sessions.get(session.id);
+      const ada = real.players.find((p) => p.id === 'player_1');
+      const lin = real.players.find((p) => p.id === 'player_2');
+      expect(ada.availableTokens).toEqual([1, 3]);
+      expect(ada.stats.tokensLost).toBe(2);
+      expect(lin.availableTokens).toEqual([1, 2, 3]);
+      expect(lin.stats.tokensLost).toBe(0);
+    });
+
+    test('no se puede repetir un token, decidir dos veces ni apostar en vinilo como "no apostar"', async () => {
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, null);
+      await service.nextRound(session.id); // betting ronda 2
+
+      expect(service.placeBet(session.id, 'player_1', 3).success).toBe(true);
+      const again = service.placeBet(session.id, 'player_1', 1);
+      expect(again.success).toBe(false);
+      expect(again.error).toMatch(/ya apost/i);
+
+      service.startRound(session.id);
+      service.revealAnswer(session.id, null);
+      await service.nextRound(session.id); // ronda 3 betting
+      const reused = service.placeBet(session.id, 'player_1', 3);
+      expect(reused.success).toBe(false);
+      expect(reused.error).toMatch(/ya fue usado|no disponible/i);
+
+      // Vinilo no acepta "no apostar" (0)
+      const { session: vinyl } = createSession(service, { players: ['Ada', 'Lin'] });
+      service.startGame(vinyl.id);
+      await service.nextRound(vinyl.id);
+      const noBetVinyl = service.placeBet(vinyl.id, 'player_1', 0);
+      expect(noBetVinyl.success).toBe(false);
+    });
+
+    test('saltar una ronda sin resolver lleva a sala de espera en digital (ronda 2+)', async () => {
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+      await service.nextRound(session.id); // ronda 1 playing
+      service.revealAnswer(session.id, null); // skip/unresolved
+      await service.nextRound(session.id); // ronda 2 debe ser betting
+      expect(service.sessions.get(session.id).currentRound.status).toBe('betting');
+    });
+
+    test('recuperar la sesión en betting conserva las apuestas', async () => {
+      const { session } = createDigitalSession(['Ada', 'Lin']);
+      service.startGame(session.id);
+      await service.nextRound(session.id);
+      service.revealAnswer(session.id, null);
+      await service.nextRound(session.id); // betting
+      service.placeBet(session.id, 'player_1', 2);
+      service.placeBet(session.id, 'player_2', 0);
+
+      const recovered = service.sessions.get(session.id);
+      expect(recovered.currentRound.status).toBe('betting');
+      expect(recovered.currentRound.bets.player_1.tokenValue).toBe(2);
+      expect(recovered.currentRound.bets.player_2.tokenValue).toBe(0);
+      expect(recovered.players.find((p) => p.id === 'player_1').availableTokens).toEqual([1, 3]);
     });
   });
 });

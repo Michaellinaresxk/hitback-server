@@ -701,6 +701,10 @@ describe('Expo HTTP contract', () => {
       await request(app)
         .post(`/api/v2/game/session/${id}/round`)
         .set(auth(token));
+      const startRound = await request(app)
+        .post(`/api/v2/game/session/${id}/round/start`)
+        .set(auth(token));
+      expect(startRound.status).toBe(200);
       reveal = await request(app)
         .post(`/api/v2/game/session/${id}/reveal`)
         .set(auth(token))
