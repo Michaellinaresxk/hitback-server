@@ -44,21 +44,26 @@ class SessionGateway {
         hype: p.hype,
         isFrozen: Boolean(p.effects?.isFrozen),
         connected: room.getPlayer(p.id)?.connected || false,
+        availableTokens: Array.isArray(p.availableTokens) ? [...p.availableTokens] : [],
       })),
       currentRound: safe.currentRound
         ? {
             roundNumber: safe.currentRound.roundNumber,
             status: safe.currentRound.status,
-            question: safe.currentRound.question,
-            track: safe.currentRound.track
-              ? {
-                  id: safe.currentRound.track.id,
-                  title: safe.currentRound.track.title,
-                  artist: safe.currentRound.track.artist,
-                  audioUrl: safe.currentRound.track.audioUrl || null,
-                  audioSource: safe.currentRound.track.audioSource || null,
-                }
-              : null,
+            question: safe.currentRound.status === 'betting' ? null : safe.currentRound.question,
+            track:
+              safe.currentRound.status === 'betting'
+                ? null
+                : safe.currentRound.track
+                  ? {
+                      id: safe.currentRound.track.id,
+                      title: safe.currentRound.track.title,
+                      artist: safe.currentRound.track.artist,
+                      audioUrl: safe.currentRound.track.audioUrl || null,
+                      audioSource: safe.currentRound.track.audioSource || null,
+                    }
+                  : null,
+            bets: safe.currentRound.bets || {},
           }
         : null,
       timer: safe.timer || null,

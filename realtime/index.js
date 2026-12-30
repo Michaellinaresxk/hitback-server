@@ -14,7 +14,7 @@ const { registerBuzzHandlers } = require('./interfaces/ws/handlers/buzzHandlers'
 const { registerGmHandlers } = require('./interfaces/ws/handlers/gmHandlers');
 
 // Reuse the same service instance used by REST routes (single source of truth).
-const { gameService } = require('../routes/gameSession');
+const { gameService, persistMutation } = require('../routes/gameSession');
 
 function createRealtimeServer({ httpServer, corsOrigin }) {
   const io = new Server(httpServer, {
@@ -128,6 +128,42 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
         return callback?.({ success:true, ...result, session: undefined });
       } catch (err) {
         console.error('[realtime] player:answer error', err);
+        return callback?.({ success:false, error:{ code:'INTERNAL_ERROR', message: err.message } });
+      }
+    });
+
+    socket.on('player:bet', async (payload = {}, callback) => {
+      try {
+        const roomCode = payload.roomCode || socket.data.roomCode;
+        const room = roomCode ? roomRepository.getByRoomCode(roomCode) : (socket.data.sessionId ? roomRepository.getBySessionId(socket.data.sessionId) : null);
+        if (!room) return callback?.({ success:false, error:{ code:'ROOM_NOT_FOUND', message:'Room not found' } });
+        if (socket.data.role !== 'player') {
+          return callback?.({ success:false, error:{ code:'FORBIDDEN_ROLE', message:'Only player can bet' } });
+        }
+        const playerId = socket.data.playerId;
+        if (!playerId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'Missing playerId' } });
+
+        const sessionId = room.sessionId || payload.sessionId;
+        if (!sessionId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'No session bound' } });
+
+        const tokenValue = payload.tokenValue ?? payload.tokens;
+        const result = await persistMutation(sessionId, () => gameService.placeBet(sessionId, playerId, tokenValue));
+        if (!result?.success) return callback?.({ success:false, error:{ code:'BET_REJECTED', message: result?.error || 'Bet rejected', details: result } });
+
+        const session = await sessionGateway.getSession(sessionId);
+        if (session) {
+          const publicState = sessionGateway.buildPublicState(session, room);
+          io.to(`room:${room.roomCode}`).emit('room:state', {
+            sessionId: room.sessionId,
+            roomCode: room.roomCode,
+            stateVersion: room.stateVersion,
+            publicState,
+          });
+        }
+
+        return callback?.({ success:true, ...result });
+      } catch (err) {
+        console.error('[realtime] player:bet error', err);
         return callback?.({ success:false, error:{ code:'INTERNAL_ERROR', message: err.message } });
       }
     });
