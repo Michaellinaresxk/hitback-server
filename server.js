@@ -199,7 +199,7 @@ app.get('/api/v2/game/realtime/room/:code', async (req, res) => {
 
     let players = [];
     let sessionStatus = null;
-    let sessionBound = Boolean(room.sessionId);
+    const sessionBound = Boolean(room.sessionId);
     if (room.sessionId) {
       const session = await realtime.sessionGateway.getSession(room.sessionId);
       if (session) {

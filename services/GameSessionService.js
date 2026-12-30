@@ -554,7 +554,7 @@ class GameSessionService {
         powerCardsPerPlayer,
         playMode,
         hypeEnabled: Boolean(hypeEnabled),
-        ...(Boolean(hypeEnabled) ? { hypeRewards: [...HYPE_REWARDS] } : {}),
+        ...(hypeEnabled ? { hypeRewards: [...HYPE_REWARDS] } : {}),
         ...(playMode === 'digital'
           ? {
               backstageInterval:

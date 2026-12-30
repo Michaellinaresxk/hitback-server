@@ -71,6 +71,10 @@ describe('GameSessionService hype (city decisions)', () => {
   async function playRound(sessionId, winnerId = null) {
     const round = await service.nextRound(sessionId);
     expect(round.success).toBe(true);
+    // Digital rounds from round 2 on open in the betting waiting room.
+    if (service.sessions.get(sessionId).currentRound.status === 'betting') {
+      expect(service.startRound(sessionId).success).toBe(true);
+    }
     return service.revealAnswer(sessionId, winnerId, {});
   }
 

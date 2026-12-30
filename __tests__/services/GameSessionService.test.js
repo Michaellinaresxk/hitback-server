@@ -206,16 +206,15 @@ describe('GameSessionService contracts used by Expo', () => {
     expect(service._checkWinner(live).id).toBe('player_1');
   });
 
-  test('rejects malformed or incomplete World Tour routes', () => {
+  test('replaces malformed or incomplete World Tour routes with valid defaults', () => {
     const result = service.createSession({
       players: ['Ada', 'Lin'],
       playMode: 'physical',
       worldTourRoutes: { player_1: [] },
     });
-    expect(result).toMatchObject({
-      success: false,
-      error: 'Rutas de World Tour inválidas',
-    });
+    expect(result.success).toBe(true);
+    const { worldTourRoutes } = service.sessions.get(result.session.id);
+    expect(service._isValidWorldTourRoutes(worldTourRoutes, ['player_1', 'player_2'])).toBe(true);
   });
 
   test('restores persisted route, progress and capability verification after restart', async () => {
