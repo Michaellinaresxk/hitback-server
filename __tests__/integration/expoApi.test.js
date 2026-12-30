@@ -303,13 +303,16 @@ describe('Expo HTTP contract', () => {
     ).toHaveBeenCalledTimes(trackCallsBefore + 1);
   });
 
-  test('requires one valid World Tour route per player when creating a session', async () => {
+  test('generates default World Tour routes when none are sent', async () => {
     const created = await request(app)
       .post('/api/v2/game/session')
       .send({ players: ['Ada', 'Lin'], playMode: 'physical' });
 
-    expect(created.status).toBe(400);
-    expect(created.body.error).toBe('Rutas de World Tour inválidas');
+    expect(created.status).toBe(201);
+    const { worldTourRoutes } = gameSessionRouter.gameService.sessions.get(created.body.session.id);
+    expect(Object.keys(worldTourRoutes)).toEqual(['player_1', 'player_2']);
+    expect(worldTourRoutes.player_1).toHaveLength(22);
+    expect(worldTourRoutes.player_2).toHaveLength(22);
   });
 
   test('does not acknowledge or keep a mutation when its durable write fails', async () => {
