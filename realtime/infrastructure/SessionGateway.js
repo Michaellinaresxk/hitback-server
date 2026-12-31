@@ -44,7 +44,10 @@ class SessionGateway {
         boardPosition: p.boardPosition,
         hype: p.hype,
         isFrozen: Boolean(p.effects?.isFrozen),
-        connected: room.getPlayer(p.id)?.connected || false,
+        connected:
+          (safe.gmPlayerId === p.id ? Boolean(room.gm?.connected) : false) ||
+          room.getPlayer(p.id)?.connected ||
+          false,
         availableTokens: Array.isArray(p.availableTokens) ? [...p.availableTokens] : [],
       })),
       currentRound: safe.currentRound
