@@ -68,6 +68,12 @@ class SessionGateway {
                     }
                   : null,
             bets: safe.currentRound.bets || {},
+            answers: Object.fromEntries(
+              Object.values(safe.currentRound.answers || {}).map((a) => [
+                a.playerId,
+                { playerId: a.playerId, answeredAt: a.answeredAt, isCorrect: a.isCorrect, optionId: a.optionId },
+              ])
+            ),
           }
         : null,
       timer: safe.timer || null,
