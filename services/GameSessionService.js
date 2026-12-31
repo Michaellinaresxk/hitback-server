@@ -2232,21 +2232,26 @@ class GameSessionService {
     };
 
     const answersSnapshot = Object.values(round.answers).sort((a,b)=>(a.atMs||0)-(b.atMs||0));
+    const totalPlayers = (session.players || []).length;
+    const allAnswered = totalPlayers > 0 && Object.keys(round.answers).length >= totalPlayers;
 
-    if (!isCorrect) {
+    if (!allAnswered) {
       return {
         success: true,
-        correct: false,
+        correct: isCorrect,
         roundResolved: false,
         playerId,
         optionId: selected.id,
         answers: answersSnapshot,
+        pendingPlayers: Math.max(0, totalPlayers - Object.keys(round.answers).length),
         session: this._sanitizeSession(session),
       };
     }
 
-    // First correct wins: resolve round using existing authoritative settlement.
-    const reveal = this.revealAnswer(sessionId, playerId, {}, {});
+    // Todos respondieron: resolver la ronda. Gana la primera respuesta correcta (por tiempo).
+    const firstCorrect = answersSnapshot.find((a) => a.isCorrect);
+    const winnerId = firstCorrect?.playerId || null;
+    const reveal = this.revealAnswer(sessionId, winnerId, {}, {});
     if (!reveal.success) {
       // rollback answer mark if reveal failed (should be rare)
       delete round.answers[playerId];
@@ -2254,11 +2259,11 @@ class GameSessionService {
     }
     return {
       success: true,
-      correct: true,
+      correct: isCorrect,
       roundResolved: true,
-      winnerId: playerId,
+      winnerId,
       optionId: selected.id,
-      pointsAwarded: reveal.results?.pointsAwarded || 0,
+      pointsAwarded: (winnerId && winnerId === playerId) ? (reveal.results?.pointsAwarded || 0) : 0,
       answers: answersSnapshot,
       session: reveal.session,
       results: reveal.results,
