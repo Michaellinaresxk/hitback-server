@@ -72,6 +72,7 @@ class GameSessionService {
 
   _normalizeSession(session) {
     if (!session) return session;
+    session.gmPlayerId = session.gmPlayerId || null;
     session.alliances = Array.isArray(session.alliances) ? session.alliances : [];
     session.activeEffects = Array.isArray(session.activeEffects) ? session.activeEffects : [];
     session.processedIdempotencyKeys = session.processedIdempotencyKeys && typeof session.processedIdempotencyKeys === 'object'
@@ -471,6 +472,7 @@ class GameSessionService {
       playMode,
       backstageInterval = BACKSTAGE_INTERVAL,
       hypeEnabled = HYPE_ENABLED,
+      gmPlayerId = null,
     } = config;
 
     if (!Array.isArray(players) || players.length < 2 || players.length > 8) {
@@ -539,6 +541,11 @@ class GameSessionService {
       },
     }));
 
+    const resolvedGmPlayerId =
+      typeof gmPlayerId === 'string' && playerIds.includes(gmPlayerId)
+        ? gmPlayerId
+        : null;
+
     const session = {
       id: sessionId,
       capabilityToken,
@@ -565,6 +572,7 @@ class GameSessionService {
           : {}),
       },
       players: playerList,
+      gmPlayerId: resolvedGmPlayerId,
       worldTourRoutes: resolvedWorldTourRoutes,
       currentPlayerIndex: 0,
       round: 0,

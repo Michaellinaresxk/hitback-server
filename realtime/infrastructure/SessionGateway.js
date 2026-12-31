@@ -29,6 +29,7 @@ class SessionGateway {
       roomCode: room.roomCode,
       status: safe.status,
       mode: safe.mode,
+      gmPlayerId: safe.gmPlayerId || null,
       config: {
         playMode: safe.config?.playMode,
         targetScore: safe.config?.targetScore,
