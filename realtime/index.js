@@ -152,6 +152,7 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
 
         const session = await sessionGateway.getSession(sessionId);
         if (session) {
+          room.nextStateVersion();
           const publicState = sessionGateway.buildPublicState(session, room);
           io.to(`room:${room.roomCode}`).emit('room:state', {
             sessionId: room.sessionId,

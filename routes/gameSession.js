@@ -263,6 +263,21 @@ router.post('/session/:id/bet', async (req, res) => {
       });
     }
 
+    // Streaming: cada jugador apuesta desde su propio dispositivo. El token del
+    // GM solo puede apostar por el jugador del GM.
+    const betSession = gameService.sessions.get(id);
+    if (
+      betSession?.config?.playMode === 'digital' &&
+      betSession.gmPlayerId &&
+      betSession.gmPlayerId !== playerId
+    ) {
+      return res.status(403).json({
+        success: false,
+        error: 'Cada jugador decide su propia apuesta',
+        code: 'BET_NOT_OWNER',
+      });
+    }
+
     console.log(`🎰 Apuesta: sesión ${id}, jugador ${playerId}, tokens ${betValue}`);
 
     const result = await persistMutation(id, () =>
@@ -462,6 +477,7 @@ router.post('/session/:id/reaction-cards/apply', async (req, res) => {
     const result = await persistMutation(id, () =>
       gameService.applyReactionCard(id, command, { idempotencyKey: command.idempotencyKey }),
     );
+    if (result.success) await broadcastRealtime(req, id);
     const status = result.success ? 200 : (result.statusCode || 400);
     res.status(status).json(result);
   } catch (error) {
@@ -485,25 +501,6 @@ router.post('/session/:id/city-decision', async (req, res) => {
     res.status(status).json(result);
   } catch (error) {
     sendRouteError(res, '❌ Error resolviendo decisión de ciudad:', error);
-  }
-});
-
-/**
- * POST /api/v2/game/session/:id/backstage/discard
- * Discard the pending Streaming backstage card without applying it.
- */
-router.post('/session/:id/backstage/discard', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { playerId = null } = req.body || {};
-    const result = await persistMutation(id, () =>
-      gameService.discardBackstageCard(id, playerId),
-    );
-    if (result.success) await broadcastRealtime(req, id);
-    const status = result.success ? 200 : (result.statusCode || 400);
-    res.status(status).json(result);
-  } catch (error) {
-    sendRouteError(res, '❌ Error descartando carta de backstage:', error);
   }
 });
 

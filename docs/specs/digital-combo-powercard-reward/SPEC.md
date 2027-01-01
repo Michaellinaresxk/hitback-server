@@ -171,7 +171,7 @@ Al probar en dispositivo se detectó un bloqueo de la app en Streaming con solo 
 Decisión de producto confirmada: **cancelar la carta, avisar al jugador y avanzar de ronda.**
 
 - Backend (`GameSessionService.applyReactionCard`): rechaza `FEATURING`/`DUEL`/`ALLIANCE` con `session.players.length < 3` y devuelve `code: 'INSUFFICIENT_PLAYERS'` (400) antes de mutar estado. Test HTTP añadido.
-- Expo (`game.tsx › handleBackstageUse`): si la carta pendiente es de compañero y hay <3 jugadores, descarta la carta en backend, limpia el estado local, muestra el aviso traducido (`backstage.partnerRequiredTitle` / `partnerRequiredMessage` en `en`/`es`/`pl`) y llama a `advanceToNextTurn()`.
+- Expo (`game.tsx › handleBackstageUse`): si la carta pendiente es de compañero y hay <3 jugadores, la carta se cierra sin efecto al pulsar "Continuar", con el aviso traducido (`backstage.partnerRequiredTitle` / `partnerRequiredMessage` en `en`/`es`/`pl`) y llama a `advanceToNextTurn()`.
 - Sin este guard, el modal de selección quedaba abierto sin opción válida y la app parecía congelada. El avance explícito rompe ese bucle.
 
 ### Fix posterior (2026-11-23): B-SIDE no compite con HOT_STREAK

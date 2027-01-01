@@ -43,6 +43,8 @@ const PLAY_MODES = new Set(['physical', 'digital']);
 // jugadores no se reparten ni se pueden aplicar.
 const PARTNER_REQUIRED_CARDS = ['FEATURING', 'DUEL', 'ALLIANCE', 'RECORD_DEAL'];
 
+const CITY_CHOICES = ['teaser', 'release', 'skip'];
+
 const backstagePoolFor = (playerCount) =>
   playerCount < 3
     ? BACKSTAGE_DECK.filter((card) => !PARTNER_REQUIRED_CARDS.includes(card))
@@ -1395,6 +1397,14 @@ class GameSessionService {
       return (session.activeEffects || []).some((e) => e.status === 'active' && e.type === type && (!predicate || predicate(e)));
     };
 
+    // En Streaming la carta es obligatoria: si su efecto ya estaba en marcha se
+    // gasta sin efecto, en lugar de dejar al jugador atascado con ella.
+    const alreadyActive = (error) => {
+      if (!isDigital) return { success: false, error, statusCode: 400 };
+      resultData = { noEffect: true, reason: 'ALREADY_ACTIVE' };
+      return null;
+    };
+
     // Stats de awards (mínimo) - se cuenta como "usada" solo si la aplicación llega al flujo de éxito.
     const markUsed = () => {
       source.stats.cardsUsed = source.stats.cardsUsed || {};
@@ -1446,7 +1456,11 @@ class GameSessionService {
         break;
       }
       case 'STOP_BLAST': {
-        if (ensureNoDuplicateActive('STOP_BLAST')) return { success: false, error: 'STOP_BLAST ya está activo', statusCode: 400 };
+        if (ensureNoDuplicateActive('STOP_BLAST')) {
+          const rejected = alreadyActive('STOP_BLAST ya está activo');
+          if (rejected) return rejected;
+          break;
+        }
         session.activeEffects.push({
           id: effectId, type: 'STOP_BLAST', sourceCard: 'STOP_BLAST', sourcePlayerId,
           targetPlayerIds: [sourcePlayerId], roundsLeft: 1, createdAtRound: round,
@@ -1460,7 +1474,11 @@ class GameSessionService {
       case 'DUEL': {
         if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
         if (targetPlayerId === sourcePlayerId) return { success: false, error: 'No puedes retarte a ti mismo', statusCode: 400 };
-        if (ensureNoDuplicateActive('DUEL')) return { success: false, error: 'DUEL ya está activo', statusCode: 400 };
+        if (ensureNoDuplicateActive('DUEL')) {
+          const rejected = alreadyActive('DUEL ya está activo');
+          if (rejected) return rejected;
+          break;
+        }
         session.activeEffects.push({
           id: effectId, type: 'DUEL', sourceCard: 'DUEL', sourcePlayerId,
           targetPlayerIds: [sourcePlayerId, targetPlayerId], roundsLeft: 1,
@@ -1473,7 +1491,11 @@ class GameSessionService {
         if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
         if (targetPlayerId === sourcePlayerId) return { success: false, error: 'No puedes hacer featuring contigo mismo', statusCode: 400 };
         const existing = (session.activeEffects || []).find((e) => e.status === 'active' && e.type === 'FEATURING' && e.sourcePlayerId === sourcePlayerId);
-        if (existing) return { success: false, error: 'Ya tienes un FEATURING activo', statusCode: 400 };
+        if (existing) {
+          const rejected = alreadyActive('Ya tienes un FEATURING activo');
+          if (rejected) return rejected;
+          break;
+        }
         session.activeEffects.push({
           id: effectId, type: 'FEATURING', sourceCard: 'FEATURING', sourcePlayerId,
           targetPlayerIds: [targetPlayerId], roundsLeft: 99, createdAtRound: round, status: 'active',
@@ -1485,7 +1507,11 @@ class GameSessionService {
         if (!targetPlayerId) return { success: false, error: 'targetPlayerId requerido', statusCode: 400 };
         if (targetPlayerId === sourcePlayerId) return { success: false, error: 'No puedes firmarte a ti mismo', statusCode: 400 };
         const existing = (session.activeEffects || []).find((e) => e.status === 'active' && e.type === 'RECORD_DEAL' && e.sourcePlayerId === sourcePlayerId);
-        if (existing) return { success: false, error: 'Ya tienes un RECORD_DEAL activo', statusCode: 400 };
+        if (existing) {
+          const rejected = alreadyActive('Ya tienes un RECORD_DEAL activo');
+          if (rejected) return rejected;
+          break;
+        }
         session.activeEffects.push({
           id: effectId, type: 'RECORD_DEAL', sourceCard: 'RECORD_DEAL', sourcePlayerId,
           targetPlayerIds: [targetPlayerId], roundsLeft: 2, createdAtRound: round,
@@ -1500,7 +1526,12 @@ class GameSessionService {
         if (p2 === sourcePlayerId) return { success: false, error: 'No puedes aliarte contigo mismo', statusCode: 400 };
         const p1Has = this._getPlayerAlliance(session, sourcePlayerId);
         const p2Has = this._getPlayerAlliance(session, p2);
-        if (p1Has || p2Has) return { success: false, error: 'Uno de los jugadores ya tiene alianza activa', statusCode: 400 };
+        if (p1Has || this._allianceCandidates(session, sourcePlayerId).length === 0) {
+          const rejected = alreadyActive('Uno de los jugadores ya tiene alianza activa');
+          if (rejected) return rejected;
+          break;
+        }
+        if (p2Has) return { success: false, error: 'Uno de los jugadores ya tiene alianza activa', statusCode: 400 };
         // La alianza rige en la próxima ronda: el contador se reduce al avanzar.
         session.alliances.push({
           id: `all_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
@@ -1532,17 +1563,27 @@ class GameSessionService {
         break;
       }
       case 'COPYRIGHTS': {
-        // Automático: roba los puntos al ganador de la ronda anterior.
-        // Si el cliente envía targetPlayerId/payload, se respetan (compatibilidad),
-        // pero la fuente de verdad por defecto es el historial del servidor.
+        // Automático: roba los puntos de la última ronda que ganó OTRO jugador.
+        // En Streaming el portador siempre acaba de ganar (así llega al
+        // backstage), por lo que mirar solo la última ronda la anularía siempre.
+        // En Vinilo se respeta targetPlayerId/payload del cliente (compatibilidad).
+        const requestedTargetId = isDigital ? null : targetPlayerId;
         const lastScoredRound = [...(session.history || [])]
           .reverse()
-          .find((entry) => entry && entry.winner && Number(entry.pointsAwarded) > 0);
+          .find(
+            (entry) =>
+              entry &&
+              entry.winner &&
+              Number(entry.pointsAwarded) > 0 &&
+              (requestedTargetId
+                ? entry.winner === requestedTargetId
+                : entry.winner !== sourcePlayerId),
+          );
 
-        const resolvedTargetId = targetPlayerId || lastScoredRound?.winner || null;
+        const resolvedTargetId = requestedTargetId || lastScoredRound?.winner || null;
         const points = Math.max(
           0,
-          Number(lastScoredRound?.pointsAwarded ?? payload.lastAwardedPoints) || 0,
+          Number(lastScoredRound?.pointsAwarded ?? (isDigital ? 0 : payload.lastAwardedPoints)) || 0,
         );
         const deduction = points;
 
@@ -1562,7 +1603,8 @@ class GameSessionService {
           return { success: false, error: 'Jugador objetivo no encontrado', statusCode: 400 };
         }
         const stolen = Math.min(deduction, target.score);
-        target.score = Math.max(0, target.score - deduction);
+        target.score -= stolen;
+        source.score += stolen;
         if (stolen > 0) {
           target.stats.pointsLostTotal = (target.stats.pointsLostTotal || 0) + stolen;
           target.stats.pointsStolenFromMe = (target.stats.pointsStolenFromMe || 0) + stolen;
@@ -1571,8 +1613,9 @@ class GameSessionService {
         resultData = {
           targetPlayerId: resolvedTargetId,
           targetName: target.name,
-          deduction,
+          deduction: stolen,
           sourcePoints: points,
+          ...(stolen === 0 ? { noEffect: true } : {}),
         };
         break;
       }
@@ -1660,32 +1703,32 @@ class GameSessionService {
     return response;
   }
 
-  discardBackstageCard(sessionId, playerId = null) {
-    const session = this.sessions.get(sessionId);
-    if (!session) {
-      return { success: false, error: 'Sesión no encontrada', statusCode: 404 };
-    }
+  _allianceCandidates(session, playerId) {
+    return session.players
+      .filter((p) => p.id !== playerId && !this._getPlayerAlliance(session, p.id))
+      .map((p) => p.id);
+  }
+
+  /**
+   * Una carta de Backstage es una consecuencia de la parada: no se descarta.
+   * Si nadie pulsó Continuar antes de la siguiente ronda, se ejecuta sola.
+   */
+  _settlePendingBackstage(session) {
     const pending = session.backstageCard;
-    if (!pending) {
-      return {
-        success: true,
-        discarded: false,
-        session: this._sanitizeSession(session),
-      };
-    }
-    if (playerId && pending.playerId !== playerId) {
-      return {
-        success: false,
-        error: 'No hay carta de backstage para ese jugador',
-        statusCode: 400,
-      };
+    if (!pending) return;
+    const { playerId, cardType } = pending;
+    const others = session.players.filter((p) => p.id !== playerId).map((p) => p.id);
+    const free = cardType === 'ALLIANCE' ? this._allianceCandidates(session, playerId) : others;
+    const targetPlayerId = PARTNER_REQUIRED_CARDS.includes(cardType)
+      ? this._stablePick(free.length > 0 ? free : others, `${session.id}:${session.round}:${cardType}:${playerId}`)
+      : null;
+    const result = this.applyReactionCard(session.id, { sourcePlayerId: playerId, cardType, targetPlayerId });
+    if (result.success) {
+      session.history[session.history.length - 1].automatic = true;
+    } else {
+      console.warn(`⚠️ Backstage ${cardType} sin efecto: ${result.error}`);
     }
     session.backstageCard = null;
-    return {
-      success: true,
-      discarded: true,
-      session: this._sanitizeSession(session),
-    };
   }
 
   resolveCityDecision(sessionId, command = {}, options = {}) {
@@ -1738,10 +1781,11 @@ class GameSessionService {
     if (pending.playerId !== playerId || pending.position !== position) {
       return { success: false, error: 'La decisión de ciudad no coincide', statusCode: 409 };
     }
-    if (choice !== 'teaser' && choice !== 'release') {
+    if (!CITY_CHOICES.includes(choice)) {
       return { success: false, error: 'Opción de ciudad inválida', statusCode: 400 };
     }
 
+    // 'skip' cierra la decisión sin tocar Hype ni puntos.
     let result;
     if (choice === 'teaser') {
       result = applyTeaser(player, session.players.length);
@@ -1752,7 +1796,7 @@ class GameSessionService {
           statusCode: 400,
         };
       }
-    } else {
+    } else if (choice === 'release') {
       result = releaseAlbum(player);
       if (!result.ok) {
         return {
@@ -1932,7 +1976,7 @@ class GameSessionService {
     }
 
     if (session.config?.playMode === 'digital') {
-      session.backstageCard = null;
+      this._settlePendingBackstage(session);
     }
     // City decision is only valid until the next round starts.
     session.pendingCityDecision = null;

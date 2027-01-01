@@ -6,7 +6,7 @@ const PowerCardService = require('../../services/PowerCardService');
 
 const CORRECT = 'Test Track';
 
-describe('Realtime player answers', () => {
+describe('Realtime player actions', () => {
   let realtime;
   let url;
   let sessionId;
@@ -147,5 +147,114 @@ describe('Realtime player answers', () => {
     await answer(player, true);
     await settle(gm);
     expect(gm.results).toHaveLength(1);
+  });
+
+  // Player 2 wins the round while standing one stop before `position`.
+  const landPlayer2At = async (position, { deck } = {}) => {
+    const session = gameService.sessions.get(sessionId);
+    session.players[1].boardPosition = position - 1;
+    if (deck) session.backstageDeck = [...deck];
+    await answer(player, true);
+    await answer(gm, false);
+    await settle(player);
+  };
+
+  describe('city decision is optional', () => {
+    const decide = (socket, payload) => call(socket, 'gm:city_decision', { position: 1, ...payload });
+
+    test('the player who landed can skip it from their phone', async () => {
+      await landPlayer2At(1);
+      const ack = await decide(player, { playerId: 'player_2', choice: 'skip' });
+      await settle(gm);
+      expect(ack).toMatchObject({ success: true, result: { result: { choice: 'skip', fansAwarded: 0, hype: 0 } } });
+      expect(gm.state.pendingCityDecision).toBeNull();
+      expect(gm.state.players[1]).toMatchObject({ score: 1, hype: 0 });
+    });
+
+    test('a player cannot decide for somebody else', async () => {
+      await landPlayer2At(1);
+      const state = gameService.sessions.get(sessionId);
+      state.pendingCityDecision = { playerId: 'player_1', position: 1 };
+      expect(await decide(player, { playerId: 'player_1', choice: 'teaser' })).toMatchObject({ success: false });
+      expect(state.players[0].hype).toBe(0);
+    });
+
+    test('the GM can continue without waiting for it', async () => {
+      await landPlayer2At(1);
+      expect((await call(gm, 'gm:next_round')).success).toBe(true);
+      await settle(gm);
+      expect(gm.state).toMatchObject({ pendingCityDecision: null, currentRound: { status: 'betting' } });
+    });
+  });
+
+  describe('backstage cards', () => {
+    test.each([[1, false], [2, false], [3, true], [4, false], [6, true], [18, true], [19, false]])(
+      'stop %i gives a card: %s', async (position, hasCard) => {
+        await landPlayer2At(position);
+        expect(Boolean(player.state.backstageCard)).toBe(hasCard);
+        expect(Boolean(player.state.pendingCityDecision)).toBe(!hasCard);
+      });
+
+    test('the winner uses the card from their phone and every screen gets the result', async () => {
+      await landPlayer2At(3, { deck: ['SOLD_OUT'] });
+      expect(gm.state.backstageCard).toMatchObject({ playerId: 'player_2', cardType: 'SOLD_OUT' });
+
+      expect(await call(player, 'gm:reaction_use', { sourcePlayerId: 'player_2', cardType: 'SOLD_OUT' }))
+        .toMatchObject({ success: true });
+      await settle(gm);
+      expect(gm.state.backstageCard).toBeNull();
+      expect(gm.state.lastReaction).toMatchObject({ cardType: 'SOLD_OUT', sourcePlayerId: 'player_2', delta: 1 });
+      expect(gm.state.players[1].score).toBe(2);
+    });
+
+    test('a card nobody continued runs when the GM moves on, and the screens show it', async () => {
+      await landPlayer2At(3, { deck: ['SOLD_OUT'] });
+      await call(gm, 'gm:next_round');
+      await settle(gm);
+      expect(gm.state.backstageCard).toBeNull();
+      expect(gm.state.lastReaction).toMatchObject({ cardType: 'SOLD_OUT', automatic: true });
+      expect(gm.state.players[1].score).toBe(2);
+
+      await call(gm, 'gm:start_round');
+      await call(gm, 'gm:resolve', { winnerId: null });
+      await settle(gm);
+      expect(gm.state.lastReaction).toBeNull();
+    });
+
+    test('a player cannot run a card that is not theirs', async () => {
+      await landPlayer2At(3, { deck: ['SOLD_OUT'] });
+      const session = gameService.sessions.get(sessionId);
+      session.backstageCard.playerId = 'player_1';
+      expect(await call(player, 'gm:reaction_use', { sourcePlayerId: 'player_1', cardType: 'SOLD_OUT' }))
+        .toMatchObject({ success: false });
+      expect(session.backstageCard).not.toBeNull();
+    });
+
+    test('MUTE freezes the holder in the next round only and the state says so', async () => {
+      await landPlayer2At(3, { deck: ['MUTE'] });
+      await call(player, 'gm:reaction_use', { cardType: 'MUTE' });
+      await call(gm, 'gm:next_round');
+      await call(gm, 'gm:start_round');
+      await settle(gm);
+      expect(gm.state.lastReaction).toBeNull();
+      expect(gm.state.players[1].effects).toMatchObject({ isFrozen: true, frozenRoundsLeft: 1 });
+      expect(await answer(player, true)).toMatchObject({ success: false });
+      expect(await answer(gm, false)).toMatchObject({ roundResolved: true });
+
+      await call(gm, 'gm:next_round');
+      await settle(gm);
+      expect(gm.state.players[1].effects.isFrozen).toBe(false);
+    });
+  });
+
+  test('each phone bets only for its own player', async () => {
+    await answer(player, false);
+    await answer(gm, false);
+    await call(gm, 'gm:next_round');
+    expect(await call(player, 'player:bet', { tokenValue: 2, playerId: 'player_1' })).toMatchObject({ success: true });
+    await settle(gm);
+    expect(Object.keys(gm.state.currentRound.bets)).toEqual(['player_2']);
+    expect(gm.state.players.map((p) => p.availableTokens)).toEqual([[1, 2, 3], [1, 3]]);
+    expect((await call(gm, 'gm:start_round')).success).toBe(true);
   });
 });
