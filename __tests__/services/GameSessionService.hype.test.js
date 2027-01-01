@@ -85,6 +85,8 @@ describe('GameSessionService hype (city decisions)', () => {
       backstageInterval: 3,
     });
     service.startGame(session.id);
+    // Carta fija: una al azar podría congelar a player_1 y dejarlo sin ganar la siguiente ronda.
+    service.sessions.get(session.id).backstageDeck = ['SOLD_OUT', 'SOLD_OUT'];
 
     const withDecision = [];
     const withoutDecision = [];
