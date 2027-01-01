@@ -92,14 +92,14 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
         const sessionId = room.sessionId || payload.sessionId;
         if (!sessionId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'No session bound' } });
 
-        const result = gameService.submitPlayerAnswer(sessionId, playerId, { optionId: payload.optionId, text: payload.text });
+        const result = await persistMutation(sessionId, () => gameService.submitPlayerAnswer(sessionId, playerId, { optionId: payload.optionId, text: payload.text }));
         console.log('[realtime] player:answer result', { success: result.success, correct: result.correct, error: result.error });
         if (!result.success) return callback?.({ success:false, error:{ code:'ANSWER_REJECTED', message: result.error || 'Answer rejected' } });
 
         // Persist/emit state
-        const session = gameService.getSession(sessionId);
+        const session = await sessionGateway.getSession(sessionId);
         if (session) {
-          // persist only when resolved (scores changed) - revealAnswer already saved; wrong answers are transient but keep in memory
+          room.nextStateVersion();
           const publicState = sessionGateway.buildPublicState(session, room);
           io.to(`room:${room.roomCode}`).emit('room:state', {
             sessionId: room.sessionId,
@@ -116,16 +116,16 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
           roundNumber: session?.round,
           playerId,
           playerName: resultPlayer?.name || null,
-          optionId: payload.optionId,
-          correct: result.correct,
+          // Until the round resolves, nobody else may learn what was picked or if it was right.
+          ...(result.roundResolved ? { optionId: payload.optionId, correct: result.correct } : {}),
           roundResolved: result.roundResolved,
           winnerId: result.winnerId || null,
           pointsAwarded: result.pointsAwarded || 0,
           gameOver: result.gameOver || false,
-          answers: result.answers || [],
+          answers: result.roundResolved ? result.answers || [] : [],
         });
 
-        return callback?.({ success:true, ...result, session: undefined });
+        return callback?.({ success:true, ...result, answers: result.roundResolved ? result.answers : [], session: undefined });
       } catch (err) {
         console.error('[realtime] player:answer error', err);
         return callback?.({ success:false, error:{ code:'INTERNAL_ERROR', message: err.message } });

@@ -71,7 +71,7 @@ class SessionGateway {
             answers: Object.fromEntries(
               Object.values(safe.currentRound.answers || {}).map((a) => [
                 a.playerId,
-                { playerId: a.playerId, answeredAt: a.answeredAt, isCorrect: a.isCorrect, optionId: a.optionId },
+                { playerId: a.playerId, answeredAt: a.answeredAt },
               ])
             ),
           }
