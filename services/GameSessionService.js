@@ -43,6 +43,8 @@ const PLAY_MODES = new Set(['physical', 'digital']);
 // jugadores no se reparten ni se pueden aplicar.
 const PARTNER_REQUIRED_CARDS = ['FEATURING', 'DUEL', 'ALLIANCE', 'RECORD_DEAL'];
 
+const CITY_CHOICES = ['teaser', 'release', 'skip'];
+
 const backstagePoolFor = (playerCount) =>
   playerCount < 3
     ? BACKSTAGE_DECK.filter((card) => !PARTNER_REQUIRED_CARDS.includes(card))
@@ -1532,17 +1534,27 @@ class GameSessionService {
         break;
       }
       case 'COPYRIGHTS': {
-        // Automático: roba los puntos al ganador de la ronda anterior.
-        // Si el cliente envía targetPlayerId/payload, se respetan (compatibilidad),
-        // pero la fuente de verdad por defecto es el historial del servidor.
+        // Automático: roba los puntos de la última ronda que ganó OTRO jugador.
+        // En Streaming el portador siempre acaba de ganar (así llega al
+        // backstage), por lo que mirar solo la última ronda la anularía siempre.
+        // En Vinilo se respeta targetPlayerId/payload del cliente (compatibilidad).
+        const requestedTargetId = isDigital ? null : targetPlayerId;
         const lastScoredRound = [...(session.history || [])]
           .reverse()
-          .find((entry) => entry && entry.winner && Number(entry.pointsAwarded) > 0);
+          .find(
+            (entry) =>
+              entry &&
+              entry.winner &&
+              Number(entry.pointsAwarded) > 0 &&
+              (requestedTargetId
+                ? entry.winner === requestedTargetId
+                : entry.winner !== sourcePlayerId),
+          );
 
-        const resolvedTargetId = targetPlayerId || lastScoredRound?.winner || null;
+        const resolvedTargetId = requestedTargetId || lastScoredRound?.winner || null;
         const points = Math.max(
           0,
-          Number(lastScoredRound?.pointsAwarded ?? payload.lastAwardedPoints) || 0,
+          Number(lastScoredRound?.pointsAwarded ?? (isDigital ? 0 : payload.lastAwardedPoints)) || 0,
         );
         const deduction = points;
 
@@ -1562,7 +1574,8 @@ class GameSessionService {
           return { success: false, error: 'Jugador objetivo no encontrado', statusCode: 400 };
         }
         const stolen = Math.min(deduction, target.score);
-        target.score = Math.max(0, target.score - deduction);
+        target.score -= stolen;
+        source.score += stolen;
         if (stolen > 0) {
           target.stats.pointsLostTotal = (target.stats.pointsLostTotal || 0) + stolen;
           target.stats.pointsStolenFromMe = (target.stats.pointsStolenFromMe || 0) + stolen;
@@ -1571,8 +1584,9 @@ class GameSessionService {
         resultData = {
           targetPlayerId: resolvedTargetId,
           targetName: target.name,
-          deduction,
+          deduction: stolen,
           sourcePoints: points,
+          ...(stolen === 0 ? { noEffect: true } : {}),
         };
         break;
       }
@@ -1738,10 +1752,11 @@ class GameSessionService {
     if (pending.playerId !== playerId || pending.position !== position) {
       return { success: false, error: 'La decisión de ciudad no coincide', statusCode: 409 };
     }
-    if (choice !== 'teaser' && choice !== 'release') {
+    if (!CITY_CHOICES.includes(choice)) {
       return { success: false, error: 'Opción de ciudad inválida', statusCode: 400 };
     }
 
+    // 'skip' cierra la decisión sin tocar Hype ni puntos.
     let result;
     if (choice === 'teaser') {
       result = applyTeaser(player, session.players.length);
@@ -1752,7 +1767,7 @@ class GameSessionService {
           statusCode: 400,
         };
       }
-    } else {
+    } else if (choice === 'release') {
       result = releaseAlbum(player);
       if (!result.ok) {
         return {

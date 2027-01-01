@@ -1,3 +1,20 @@
+const { HYPE_MAX } = require('../../constants/hype');
+const { BACKSTAGE_INTERVAL } = require('../../constants/backstage');
+
+/** Last Reaction Card applied in the current round, so every screen can show what it did. */
+function findLastReaction(session) {
+  const entry = [...(session.history || [])].reverse().find((e) => e?.type === 'REACTION_CARD');
+  return entry && entry.round === (session.round || 0) ? entry : null;
+}
+
+function findAlliancePartnerId(session, playerId) {
+  const alliance = (session.alliances || []).find(
+    (a) => a.status === 'active' && (a.player1Id === playerId || a.player2Id === playerId),
+  );
+  if (!alliance) return null;
+  return alliance.player1Id === playerId ? alliance.player2Id : alliance.player1Id;
+}
+
 class SessionGateway {
   constructor(gameSessionService) {
     this.gameSessionService = gameSessionService;
@@ -35,6 +52,7 @@ class SessionGateway {
         targetScore: safe.config?.targetScore,
         timeLimit: safe.config?.timeLimit,
         hypeEnabled: Boolean(safe.config?.hypeEnabled),
+        backstageInterval: safe.config?.backstageInterval || BACKSTAGE_INTERVAL,
       },
       round: safe.round,
       players: (safe.players || []).map((p) => ({
@@ -44,6 +62,7 @@ class SessionGateway {
         boardPosition: p.boardPosition,
         hype: p.hype,
         isFrozen: Boolean(p.effects?.isFrozen),
+        effects: { ...(p.effects || {}), alliancePartnerId: findAlliancePartnerId(safe, p.id) },
         connected:
           (safe.gmPlayerId === p.id ? Boolean(room.gm?.connected) : false) ||
           room.getPlayer(p.id)?.connected ||
@@ -80,9 +99,10 @@ class SessionGateway {
       pendingCityDecision: safe.pendingCityDecision || null,
       lastCityDecision: safe.lastCityDecision || null,
       backstageCard: safe.backstageCard || null,
+      lastReaction: findLastReaction(safe),
       worldTourRoutes: safe.worldTourRoutes || null,
       hype: {
-        max: 5,
+        max: HYPE_MAX,
         // rewards are config-level; expose for UI
         rewards: safe.config?.hypeRewards || [],
       },

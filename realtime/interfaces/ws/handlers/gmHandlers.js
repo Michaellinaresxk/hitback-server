@@ -15,6 +15,17 @@ function ackOk(callback, payload = {}) {
   return res;
 }
 
+/**
+ * City decisions and backstage cards belong to the player who landed there.
+ * A player may only act as themself; GM/display act on the pending player.
+ */
+function actingPlayerId(socket, requestedPlayerId) {
+  const { role, playerId } = socket.data || {};
+  if (role === 'player' && playerId) return playerId;
+  if (role === 'gm' || role === 'display') return requestedPlayerId;
+  throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Player, GM or display role required');
+}
+
 function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepository }) {
   async function broadcastState(sessionId) {
     const room = roomRepository.getBySessionId(sessionId);
@@ -126,11 +137,10 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
 
   socket.on('gm:city_decision', async (payload = {}, callback) => {
     try {
-      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
       const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
       const command = {
-        playerId: payload.playerId,
+        playerId: actingPlayerId(socket, payload.playerId),
         position: Number(payload.position),
         choice: payload.choice,
         idempotencyKey: payload.idempotencyKey,
@@ -144,10 +154,10 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
 
   socket.on('gm:backstage_discard', async (payload = {}, callback) => {
     try {
-      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
       const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
-      const result = await persistMutation(sessionId, () => gameService.discardBackstageCard(sessionId, payload.playerId || null));
+      const playerId = actingPlayerId(socket, payload.playerId || null);
+      const result = await persistMutation(sessionId, () => gameService.discardBackstageCard(sessionId, playerId));
       if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo descartar');
       await broadcastState(sessionId);
       return ackOk(callback, { result });
@@ -156,11 +166,10 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
 
   socket.on('gm:reaction_use', async (payload = {}, callback) => {
     try {
-      if (!['gm', 'display'].includes(socket.data?.role)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM/display role required');
       const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
       const command = {
-        sourcePlayerId: payload.sourcePlayerId,
+        sourcePlayerId: actingPlayerId(socket, payload.sourcePlayerId),
         cardType: payload.cardType,
         targetPlayerId: payload.targetPlayerId || null,
         payload: payload.payload || {},
