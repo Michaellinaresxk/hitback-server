@@ -132,6 +132,26 @@ describe('Streaming Reaction Cards', () => {
       expect(scores()).toEqual(expected);
     });
 
+  test('FEATURING only pays the holder, once, and waits until the chosen player wins', async () => {
+    const featuring = () => session.activeEffects.find((e) => e.type === 'FEATURING').status;
+    use('FEATURING', TARGET);
+
+    await startRound();
+    // An older app may still send the chosen player as partner: it is ignored.
+    expect(service.revealAnswer(session.id, HOLDER, {}, { featuringPartnerId: TARGET }).success).toBe(true);
+    expect(scores()).toEqual([2, 1, 0]);
+    expect(featuring()).toBe('active');
+
+    await startRound();
+    win(TARGET);
+    expect(scores()).toEqual([3, 2, 0]);
+    expect(featuring()).toBe('consumed');
+
+    await startRound();
+    win(TARGET);
+    expect(scores()).toEqual([3, 3, 0]);
+  });
+
   test.each(['FEATURING', 'ALLIANCE', 'DUEL', 'RECORD_DEAL'])('%s needs a target and keeps the card without it', (card) => {
     expect(use(card)).toMatchObject({ success: false });
     expect(session.backstageCard).toMatchObject({ cardType: card });

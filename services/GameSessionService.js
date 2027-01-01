@@ -712,13 +712,13 @@ class GameSessionService {
         canonicalModifiers.alliancePartnerId =
           alliance.player1Id === winnerId ? alliance.player2Id : alliance.player1Id;
       }
+      // FEATURING es unidireccional: solo cobra el portador, cuando gana el elegido.
       const featuring = (session.activeEffects || []).find(
         (e) => e.type === 'FEATURING' && e.status === 'active' &&
-          (e.sourcePlayerId === winnerId || (e.targetPlayerIds || []).includes(winnerId)),
+          (e.targetPlayerIds || []).includes(winnerId),
       );
       if (featuring) {
-        canonicalModifiers.featuringPartnerId =
-          featuring.sourcePlayerId === winnerId ? featuring.targetPlayerIds[0] : featuring.sourcePlayerId;
+        canonicalModifiers.featuringPartnerId = featuring.sourcePlayerId;
       }
       const winner = this._getPlayer(session, winnerId);
       if (winner?.effects?.bSideActive) {
@@ -1050,7 +1050,7 @@ class GameSessionService {
     if (winnerId && canonicalModifiers.featuringPartnerId) {
       const featuring = (session.activeEffects || []).find(
         (e) => e.type === 'FEATURING' && e.status === 'active' &&
-          (e.sourcePlayerId === winnerId || (e.targetPlayerIds || []).includes(winnerId)),
+          (e.targetPlayerIds || []).includes(winnerId),
       );
       if (featuring) featuring.status = 'consumed';
     }

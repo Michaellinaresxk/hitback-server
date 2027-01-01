@@ -193,6 +193,7 @@ Las cartas de selección previa (FEATURING, RECORD_DEAL, ALLIANCE, DUEL) borran 
 - Streaming: la ruta decide; la carta se revela en el backstage y se usa en el acto.
 - **No hay inventario** en ningún modo. Las cartas con duración se retiran del jugador al terminar.
 - `BLOCK` no existe como carta del juego; queda fuera del mazo.
+- **FEATURING (2027-01-01):** una sola dirección. Solo cobra el portador, los mismos puntos, la próxima vez que gane el jugador elegido; entonces la carta se consume. Si gana el portador, el elegido no cobra y la carta sigue activa.
 
 ## Verificación real (2026-11-22)
 
