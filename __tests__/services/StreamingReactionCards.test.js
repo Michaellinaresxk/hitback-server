@@ -161,6 +161,32 @@ describe('Streaming Reaction Cards', () => {
     awards.forEach((award) => expect(award.awardId).toBeTruthy());
   });
 
+  test('B-SIDE starts after 4 rounds without scoring and pays +1 on the comeback', async () => {
+    // Nia already missed the 2 rounds of the setup.
+    for (let i = 0; i < 2; i += 1) {
+      await startRound();
+      win(null);
+    }
+    expect(session.players[2].effects.bSideActive).toBe(true);
+    expect(gateway().buildPublicState(session, room).bSide).toEqual({
+      round: session.round, comebackId: null, activatedIds: [OTHER],
+    });
+
+    await startRound();
+    win(OTHER);
+    expect(session.players[2].score).toBe(2);
+    expect(session.players[2].effects.bSideActive).toBe(false);
+    expect(gateway().buildPublicState(session, room).bSide.comebackId).toBe(OTHER);
+  });
+
+  test('the GM cannot answer or win while a card blocks them', async () => {
+    setScores(5, 0, 0);
+    use('ARTIST_HOLD');
+    await startRound();
+    expect(service.submitPlayerAnswer(session.id, HOLDER, { optionId: 'A' })).toMatchObject({ success: false, reason: 'PLAYER_FROZEN' });
+    expect(win(HOLDER)).toMatchObject({ success: false, reason: 'PLAYER_FROZEN' });
+  });
+
   test('there is no betting round when nobody has tokens left', async () => {
     session.players.forEach((p) => { p.availableTokens = []; });
     session.players[1].availableTokens = [2];

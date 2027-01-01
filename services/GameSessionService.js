@@ -1088,6 +1088,12 @@ class GameSessionService {
 
     results.scoreModifiers = settledModifiers;
     results.bSideActivatedPlayerIds = newlyActivatedBSide;
+    // Para que la tele lo cuente: quién remontó y quién acaba de entrar.
+    session.bSide = {
+      round: session.round,
+      comebackId: canonicalModifiers.bSidePlayerId || null,
+      activatedIds: newlyActivatedBSide,
+    };
     this._syncDerivedPlayerEffects(session);
     this._refreshAwardTracking(session);
 

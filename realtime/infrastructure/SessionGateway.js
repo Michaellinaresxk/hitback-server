@@ -111,6 +111,7 @@ class SessionGateway {
         : null,
       lastReaction: findLastReaction(safe),
       awards: safe.awards || [],
+      bSide: safe.bSide || null,
       worldTourRoutes: safe.worldTourRoutes || null,
       hype: {
         max: HYPE_MAX,
