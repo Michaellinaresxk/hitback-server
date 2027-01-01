@@ -179,6 +179,16 @@ describe('Streaming Reaction Cards', () => {
     expect(gateway().buildPublicState(session, room).bSide.comebackId).toBe(OTHER);
   });
 
+  test('a winning streak of somebody else does not delay B-SIDE in Streaming', async () => {
+    // Nia missed the 2 rounds of the setup; the holder now wins 3 in a row.
+    session.players[2].effects.lossStreak = 1;
+    for (let i = 0; i < 3; i += 1) {
+      await startRound();
+      win(HOLDER);
+    }
+    expect(session.players[2].effects.bSideActive).toBe(true);
+  });
+
   test('the GM cannot answer or win while a card blocks them', async () => {
     setScores(5, 0, 0);
     use('ARTIST_HOLD');

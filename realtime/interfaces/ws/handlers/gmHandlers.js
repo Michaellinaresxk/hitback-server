@@ -176,7 +176,7 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
       const sessionId = resolveSessionId();
       if (!sessionId) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Join room first');
 
-      const { room, result, publicState, gmState } = await resolveRound.execute({
+      const { room, result, answerResult, publicState, gmState } = await resolveRound.execute({
         sessionId,
         roundId: payload.roundId || null,
         winnerId: payload.winnerId ?? null,
@@ -200,6 +200,8 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
         stateVersion: room.stateVersion,
         publicState,
       });
+
+      io.to(`room:${room.roomCode}`).emit('round:answer_result', answerResult);
 
       socket.emit('room:state', {
         sessionId: room.sessionId,

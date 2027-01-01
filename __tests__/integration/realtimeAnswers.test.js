@@ -122,6 +122,22 @@ describe('Realtime player actions', () => {
     expect(gameService.persistSession).toHaveBeenCalledWith(sessionId);
   });
 
+  test('closing the round early keeps the right answer already given and tells every screen', async () => {
+    await answer(player, true);
+    expect((await call(gm, 'gm:resolve', { winnerId: null })).success).toBe(true);
+    await settle(player);
+    expect(player.results.at(-1)).toMatchObject({
+      roundResolved: true, winnerId: 'player_2', pointsAwarded: 1,
+      solution: { answer: CORRECT, title: CORRECT, artist: 'Artist' },
+    });
+  });
+
+  test('a spoken round tells every screen who won', async () => {
+    await call(gm, 'gm:resolve', { winnerId: 'player_1' });
+    await settle(player);
+    expect(player.results.at(-1)).toMatchObject({ roundResolved: true, winnerId: 'player_1', answers: [] });
+  });
+
   test('lets the GM continue when everybody fails', async () => {
     await answer(player, false);
     const ack = await answer(gm, false);
