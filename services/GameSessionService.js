@@ -42,6 +42,11 @@ const PLAY_MODES = new Set(['physical', 'digital']);
 // Cartas que necesitan un compañero además del portador. Con menos de 3
 // jugadores no se reparten ni se pueden aplicar.
 const PARTNER_REQUIRED_CARDS = ['FEATURING', 'DUEL', 'ALLIANCE', 'RECORD_DEAL'];
+// Cartas que afectan a quien va primero: si hay empate, se sortea a uno.
+const LEADER_CARDS = ['ARTIST_HOLD', 'ROYALTIES', 'CHARITY_SHOW'];
+// Cada carta tiene tres titulares; los textos viven en los clientes.
+const STORY_INDEXES = [0, 1, 2];
+const RECORD_DEAL_POINTS = 1;
 
 const CITY_CHOICES = ['teaser', 'release', 'skip'];
 
@@ -1022,7 +1027,7 @@ class GameSessionService {
     }
 
     // RECORD_DEAL: unidireccional. Si acierta el jugador firmado (target),
-    // el dueño (source) recibe los mismos puntos. Dura 2 rondas, no se consume.
+    // el dueño (source) gana 1 punto. Solo vale en la ronda siguiente.
     if (winnerId) {
       const recordDeals = (session.activeEffects || []).filter(
         (e) =>
@@ -1034,13 +1039,13 @@ class GameSessionService {
       recordDeals.forEach((deal) => {
         const owner = session.players.find((player) => player.id === deal.sourcePlayerId);
         if (owner && results.pointsAwarded > 0) {
-          owner.score += results.pointsAwarded;
+          owner.score += RECORD_DEAL_POINTS;
           settledModifiers.push({
             type: 'RECORD_DEAL',
             playerId: owner.id,
             sourcePlayerId: deal.sourcePlayerId,
             signedPlayerId: winnerId,
-            points: results.pointsAwarded,
+            points: RECORD_DEAL_POINTS,
           });
         }
       });
@@ -1083,6 +1088,12 @@ class GameSessionService {
 
     results.scoreModifiers = settledModifiers;
     results.bSideActivatedPlayerIds = newlyActivatedBSide;
+    // Para que la tele lo cuente: quién remontó y quién acaba de entrar.
+    session.bSide = {
+      round: session.round,
+      comebackId: canonicalModifiers.bSidePlayerId || null,
+      activatedIds: newlyActivatedBSide,
+    };
     this._syncDerivedPlayerEffects(session);
     this._refreshAwardTracking(session);
 
@@ -1297,6 +1308,44 @@ class GameSessionService {
     return ids[idx];
   }
 
+  /** La última ronda que ganó otro jugador (o `winnerId`, si se pide uno). */
+  _findLastScoredRound(session, holderId, winnerId = null) {
+    return [...(session.history || [])].reverse().find((entry) =>
+      entry?.winner && Number(entry.pointsAwarded) > 0 &&
+      (winnerId ? entry.winner === winnerId : entry.winner !== holderId));
+  }
+
+  /**
+   * A quién afecta una Reaction Card y qué titular le toca. Es estable durante
+   * la ronda: la portada de la tele y el efecto real hablan de la misma persona.
+   */
+  describeReactionCard(session, cardType, holderId) {
+    const seed = `${session.id}:${session.round || 0}`;
+    const story = this._stablePick(STORY_INDEXES, `${seed}:STORY:${cardType}:${holderId}`);
+    if (cardType === 'COPYRIGHTS') {
+      return { story, targetPlayerId: this._findLastScoredRound(session, holderId)?.winner || null };
+    }
+    if (!LEADER_CARDS.includes(cardType)) return { story };
+
+    const maxScore = Math.max(...session.players.map((p) => p.score));
+    const leaders = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
+    if (cardType !== 'CHARITY_SHOW') {
+      // El líder no se roba a sí mismo: en ese caso ROYALTIES no tiene víctima.
+      if (cardType === 'ROYALTIES' && leaders.includes(holderId)) return { story, leaderId: null };
+      return { story, leaderId: this._stablePick(leaders, `${seed}:${cardType}:${holderId}`), tiedLeaders: leaders.length };
+    }
+    const leaderId = this._stablePick(leaders, `${seed}:CHARITY_LEADER:${holderId}`);
+    const minScore = Math.min(...session.players.map((p) => p.score));
+    const last = session.players.filter((p) => p.score === minScore && p.id !== leaderId).map((p) => p.id);
+    return {
+      story,
+      leaderId,
+      tiedLeaders: leaders.length,
+      recipientId: this._stablePick(last, `${seed}:CHARITY_RECIPIENT:${holderId}`),
+      tiedRecipients: last.length,
+    };
+  }
+
   _refreshAwardTracking(session) {
     if (!session?.players?.length) return;
     const maxScore = Math.max(...session.players.map((p) => p.score));
@@ -1390,7 +1439,8 @@ class GameSessionService {
     // de Streaming, después del reveal), rige en la ronda que viene.
     const activeFromRound = session.currentRound ? round : round + 1;
     const effectId = `eff_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    let event = { type: 'REACTION_CARD', cardType, sourcePlayerId, targetPlayerId, round };
+    const subjects = this.describeReactionCard(session, cardType, sourcePlayerId);
+    let event = { type: 'REACTION_CARD', cardType, sourcePlayerId, targetPlayerId, round, story: subjects.story };
     let resultData = {};
 
     const ensureNoDuplicateActive = (type, predicate) => {
@@ -1439,20 +1489,16 @@ class GameSessionService {
         break;
       }
       case 'ARTIST_HOLD': {
-        const maxScore = Math.max(...session.players.map((p) => p.score));
-        const leaders = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
-        if (leaders.length === 0) return { success: false, error: 'No hay líderes para congelar', statusCode: 400 };
+        const { leaderId, tiedLeaders } = subjects;
         session.activeEffects.push({
           id: effectId, type: 'FREEZE', sourceCard: 'ARTIST_HOLD', sourcePlayerId,
-          targetPlayerIds: leaders, roundsLeft: 2, createdAtRound: round,
+          targetPlayerIds: [leaderId], roundsLeft: 2, createdAtRound: round,
           activeFromRound, status: 'active',
         });
-        leaders.forEach((id) => {
-          markReceived(id, 'ARTIST_HOLD');
-          const p = this._getPlayer(session, id);
-          if (p) p.stats.roundsFrozen = (p.stats.roundsFrozen || 0) + 2;
-        });
-        resultData = { targetPlayerIds: leaders, roundsLeft: 2 };
+        markReceived(leaderId, 'ARTIST_HOLD');
+        const { stats } = this._getPlayer(session, leaderId);
+        stats.roundsFrozen = (stats.roundsFrozen || 0) + 2;
+        resultData = { leaderId, tiedLeaders, targetPlayerIds: [leaderId], roundsLeft: 2 };
         break;
       }
       case 'STOP_BLAST': {
@@ -1514,10 +1560,10 @@ class GameSessionService {
         }
         session.activeEffects.push({
           id: effectId, type: 'RECORD_DEAL', sourceCard: 'RECORD_DEAL', sourcePlayerId,
-          targetPlayerIds: [targetPlayerId], roundsLeft: 2, createdAtRound: round,
+          targetPlayerIds: [targetPlayerId], roundsLeft: 1, createdAtRound: round,
           activeFromRound, status: 'active',
         });
-        resultData = { ownerId: sourcePlayerId, signedPlayerId: targetPlayerId, roundsLeft: 2 };
+        resultData = { ownerId: sourcePlayerId, signedPlayerId: targetPlayerId, roundsLeft: 1 };
         break;
       }
       case 'ALLIANCE': {
@@ -1541,15 +1587,13 @@ class GameSessionService {
         break;
       }
       case 'ROYALTIES': {
-        const maxScore = Math.max(...session.players.map((p) => p.score));
+        const { leaderId, tiedLeaders } = subjects;
         // Si el current player es el líder (o empata en el primer puesto),
         // la carta no tiene efecto: no se roba puntos a sí mismo.
-        if (source.score === maxScore) {
+        if (!leaderId) {
           resultData = { noEffect: true, reason: 'SOURCE_IS_LEADER', holderId: sourcePlayerId };
           break;
         }
-        const leaders = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
-        const leaderId = this._stablePick(leaders, `${session.id}:${round}:ROYALTIES:${sourcePlayerId}`);
         const leader = this._getPlayer(session, leaderId);
         const stolen = Math.min(1, leader.score);
         leader.score = Math.max(0, leader.score - 1);
@@ -1559,7 +1603,7 @@ class GameSessionService {
           leader.stats.pointsStolenFromMe = (leader.stats.pointsStolenFromMe || 0) + stolen;
           source.stats.pointsStolenByMe = (source.stats.pointsStolenByMe || 0) + stolen;
         }
-        resultData = { leaderId, holderId: sourcePlayerId, amount: 1, tiedLeaderIds: leaders };
+        resultData = { leaderId, holderId: sourcePlayerId, amount: 1, tiedLeaders };
         break;
       }
       case 'COPYRIGHTS': {
@@ -1568,17 +1612,7 @@ class GameSessionService {
         // backstage), por lo que mirar solo la última ronda la anularía siempre.
         // En Vinilo se respeta targetPlayerId/payload del cliente (compatibilidad).
         const requestedTargetId = isDigital ? null : targetPlayerId;
-        const lastScoredRound = [...(session.history || [])]
-          .reverse()
-          .find(
-            (entry) =>
-              entry &&
-              entry.winner &&
-              Number(entry.pointsAwarded) > 0 &&
-              (requestedTargetId
-                ? entry.winner === requestedTargetId
-                : entry.winner !== sourcePlayerId),
-          );
+        const lastScoredRound = this._findLastScoredRound(session, sourcePlayerId, requestedTargetId);
 
         const resolvedTargetId = requestedTargetId || lastScoredRound?.winner || null;
         const points = Math.max(
@@ -1644,27 +1678,22 @@ class GameSessionService {
         break;
       }
       case 'CHARITY_SHOW': {
-        const maxScore = Math.max(...session.players.map((p) => p.score));
-        const leaderIds = session.players.filter((p) => p.score === maxScore).map((p) => p.id);
-        const leaderId = this._stablePick(leaderIds, `${session.id}:${round}:CHARITY_LEADER:${sourcePlayerId}`);
+        const { leaderId, recipientId, tiedLeaders, tiedRecipients } = subjects;
         const leader = this._getPlayer(session, leaderId);
         // Sin efecto silencioso: el modal/cliente lo explica, no es un error.
         if (!leader || leader.score <= 0) {
-          resultData = { noEffect: true, reason: 'LEADER_NO_POINTS' };
+          resultData = { noEffect: true, reason: 'LEADER_NO_POINTS', leaderId, recipientId };
           break;
         }
-        const minScore = Math.min(...session.players.map((p) => p.score));
-        const recipients = session.players.filter((p) => p.score === minScore && p.id !== leaderId).map((p) => p.id);
-        if (recipients.length === 0) {
-          resultData = { noEffect: true, reason: 'NO_RECIPIENT' };
-          break;
-        }
-        const recipientId = this._stablePick(recipients, `${session.id}:${round}:CHARITY_RECIPIENT:${sourcePlayerId}`);
         const recipient = this._getPlayer(session, recipientId);
+        if (!recipient) {
+          resultData = { noEffect: true, reason: 'NO_RECIPIENT', leaderId };
+          break;
+        }
         leader.score = Math.max(0, leader.score - 1);
         leader.stats.pointsLostTotal = (leader.stats.pointsLostTotal || 0) + 1;
         recipient.score += 1;
-        resultData = { leaderId, leaderName: leader.name, recipientId, recipientName: recipient.name, tiedLeaders: leaderIds.length, tiedRecipients: recipients.length };
+        resultData = { leaderId, leaderName: leader.name, recipientId, recipientName: recipient.name, tiedLeaders, tiedRecipients };
         break;
       }
       default:
@@ -2087,6 +2116,9 @@ class GameSessionService {
     const question = this.questionService.generateQuestion(track, forcedQuestionType);
     const options = this._buildQuestionOptions(question, track);
 
+    // Sin nadie que pueda apostar, la canción empieza directamente.
+    const someoneCanBet = session.players.some((p) => p.availableTokens.length > 0 && !p.effects?.isFrozen);
+
     session.currentRound = {
       roundNumber: session.round,
       trackId: track.id,
@@ -2115,7 +2147,7 @@ class GameSessionService {
       bets: {},
       startedAt: new Date().toISOString(),
       status:
-        session.config?.playMode === 'digital' && session.round >= 2
+        session.config?.playMode === 'digital' && session.round >= 2 && someoneCanBet
           ? 'betting'
           : 'playing',
     };
