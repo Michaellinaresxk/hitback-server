@@ -1,4 +1,5 @@
 const GameSessionService = require('../../services/GameSessionService');
+const SessionGateway = require('../../realtime/infrastructure/SessionGateway');
 
 const HOLDER = 'player_1';
 const TARGET = 'player_2';
@@ -15,6 +16,8 @@ describe('Streaming Reaction Cards', () => {
     draw(cardType);
     return service.applyReactionCard(session.id, { sourcePlayerId: HOLDER, cardType, targetPlayerId });
   };
+  const room = { roomCode: 'ABCD', getPlayer: () => null, getBuzzRanking: () => [] };
+  const gateway = () => new SessionGateway(service);
   const scores = () => session.players.map((p) => p.score);
   const setScores = (...values) => values.forEach((value, i) => { session.players[i].score = value; });
   const win = (winnerId) => service.revealAnswer(session.id, winnerId, {}, {});
@@ -111,6 +114,63 @@ describe('Streaming Reaction Cards', () => {
     }
     await startRound();
     expect(canAnswer()).toEqual([HOLDER, TARGET, OTHER]);
+  });
+
+  test('ARTIST_HOLD blocks only one player when the lead is tied', async () => {
+    setScores(4, 4, 0);
+    const { event } = use('ARTIST_HOLD');
+    expect([HOLDER, TARGET]).toContain(event.leaderId);
+    await startRound();
+    expect(canAnswer()).toEqual([HOLDER, TARGET, OTHER].filter((id) => id !== event.leaderId));
+  });
+
+  test('RECORD_DEAL pays 1 point, whatever the signed player wins, for one round', async () => {
+    use('RECORD_DEAL', TARGET);
+    await service.nextRound(session.id);
+    expect(service.placeBet(session.id, TARGET, 3).success).toBe(true);
+    service.startRound(session.id);
+    win(TARGET);
+    expect(scores()[0]).toBe(2);
+    expect(scores()[1]).toBeGreaterThan(2);
+    await startRound();
+    win(TARGET);
+    expect(scores()[0]).toBe(2);
+  });
+
+  // The TV shows the cover before the player continues: it must name the same people.
+  test.each([
+    ['ARTIST_HOLD', [3, 3, 0]], ['ROYALTIES', [1, 3, 3]], ['CHARITY_SHOW', [3, 0, 0]], ['COPYRIGHTS', [1, 2, 0]],
+  ])('%s announces who it will affect, and which story, before it runs', (card, values) => {
+    setScores(...values);
+    draw(card);
+    const { story, leaderId, recipientId, targetPlayerId } = gateway().buildPublicState(session, room).backstageCard;
+    const { event } = use(card);
+    expect([0, 1, 2]).toContain(story);
+    expect(leaderId || targetPlayerId).toBeTruthy();
+    expect({ story: event.story, leaderId: event.leaderId, recipientId: event.recipientId, targetPlayerId: event.targetPlayerId || undefined })
+      .toEqual({ story, leaderId, recipientId, targetPlayerId });
+  });
+
+  test('the screens receive one award per player when the game ends', async () => {
+    session.config.targetScore = 2;
+    draw('SOLD_OUT');
+    expect(gateway().buildPublicState(session, room).awards).toEqual([]);
+    await service.nextRound(session.id);
+    const { awards } = gateway().buildPublicState(session, room);
+    expect(awards.map((award) => award.playerId).sort()).toEqual([HOLDER, TARGET, OTHER]);
+    awards.forEach((award) => expect(award.awardId).toBeTruthy());
+  });
+
+  test('there is no betting round when nobody has tokens left', async () => {
+    session.players.forEach((p) => { p.availableTokens = []; });
+    session.players[1].availableTokens = [2];
+    await service.nextRound(session.id);
+    expect(session.currentRound.status).toBe('betting');
+    service.placeBet(session.id, TARGET, 2);
+    service.startRound(session.id);
+    win(null);
+    await service.nextRound(session.id);
+    expect(session.currentRound.status).toBe('playing');
   });
 
   test.each([['STOP_BLAST', null, [HOLDER]], ['DUEL', TARGET, [HOLDER, TARGET]]])(

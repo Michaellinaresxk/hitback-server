@@ -102,8 +102,15 @@ class SessionGateway {
       timer: safe.timer || null,
       pendingCityDecision: safe.pendingCityDecision || null,
       lastCityDecision: safe.lastCityDecision || null,
-      backstageCard: safe.backstageCard || null,
+      // Con las personas afectadas y el titular, para poder mostrar la portada.
+      backstageCard: safe.backstageCard
+        ? {
+            ...safe.backstageCard,
+            ...this.gameSessionService.describeReactionCard(safe, safe.backstageCard.cardType, safe.backstageCard.playerId),
+          }
+        : null,
       lastReaction: findLastReaction(safe),
+      awards: safe.awards || [],
       worldTourRoutes: safe.worldTourRoutes || null,
       hype: {
         max: HYPE_MAX,
@@ -131,7 +138,6 @@ class SessionGateway {
       currentRound: safe.currentRound,
       alliances: safe.alliances || [],
       activeEffects: safe.activeEffects || [],
-      backstageCard: safe.backstageCard || null,
     };
   }
 

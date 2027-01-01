@@ -666,7 +666,7 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(live.players[1].score).toBe(4);
     });
 
-    test('RECORD_DEAL da al dueño el 100% de los puntos del firmado durante 2 rondas (unidireccional)', async () => {
+    test('RECORD_DEAL da 1 punto al dueño si acierta el firmado, solo una ronda (unidireccional)', async () => {
       const { session } = createSession(service, { players: ['Ada', 'Lin', 'Nia'] });
       service.startGame(session.id);
       await service.nextRound(session.id); // round 1
@@ -678,7 +678,7 @@ describe('GameSessionService contracts used by Expo', () => {
       });
       expect(applied).toMatchObject({
         success: true,
-        event: { cardType: 'RECORD_DEAL', ownerId: 'player_1', signedPlayerId: 'player_2', roundsLeft: 2 },
+        event: { cardType: 'RECORD_DEAL', ownerId: 'player_1', signedPlayerId: 'player_2', roundsLeft: 1 },
       });
 
       const live = service.sessions.get(session.id);
@@ -686,11 +686,11 @@ describe('GameSessionService contracts used by Expo', () => {
         type: 'RECORD_DEAL',
         sourcePlayerId: 'player_1',
         targetPlayerIds: ['player_2'],
-        roundsLeft: 2,
+        roundsLeft: 1,
         status: 'active',
       });
 
-      // Ronda 1: acierta el firmado -> el dueño recibe los mismos puntos (1 pt base).
+      // Ronda 1: acierta el firmado -> el dueño gana 1 punto.
       const reveal1 = service.revealAnswer(session.id, 'player_2');
       expect(reveal1.success).toBe(true);
       expect(reveal1.results.pointsAwarded).toBe(1);
@@ -703,24 +703,13 @@ describe('GameSessionService contracts used by Expo', () => {
           expect.objectContaining({ type: 'RECORD_DEAL', playerId: 'player_1', signedPlayerId: 'player_2', points: 1 }),
         ]),
       );
-      // No se consume: sigue activo.
-      expect(live.activeEffects[0].status).toBe('active');
 
-      // Ronda 2: sigue activo y vuelve a pagar.
-      await service.nextRound(session.id); // advance from round 1
-      expect(live.activeEffects[0]).toMatchObject({ status: 'active', roundsLeft: 1 });
-      const reveal2 = service.revealAnswer(session.id, 'player_2');
-      const ownerAfter2 = reveal2.players.find((p) => p.id === 'player_1');
-      expect(ownerAfter2.score).toBe(2); // +1 otra vez
-
-      // Ronda 3: ya expiró (duró 2 rondas).
-      await service.nextRound(session.id); // advance from round 2
+      // Ronda 2: ya expiró.
+      await service.nextRound(session.id);
       expect(live.activeEffects[0]).toMatchObject({ status: 'expired', roundsLeft: 0 });
-      const reveal3 = service.revealAnswer(session.id, 'player_2');
-      const ownerAfter3 = reveal3.players.find((p) => p.id === 'player_1');
-      const signedAfter3 = reveal3.players.find((p) => p.id === 'player_2');
-      expect(ownerAfter3.score).toBe(2); // sin bonus extra
-      expect(signedAfter3.score).toBe(3);
+      const reveal2 = service.revealAnswer(session.id, 'player_2');
+      expect(reveal2.players.find((p) => p.id === 'player_1').score).toBe(1);
+      expect(reveal2.players.find((p) => p.id === 'player_2').score).toBe(2);
     });
 
     test('RECORD_DEAL es unidireccional y valida jugadores/duplicados', async () => {
