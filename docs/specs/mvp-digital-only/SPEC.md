@@ -37,7 +37,7 @@ El MVP se jugará sin cartas físicas. Hoy el setup obliga a elegir entre 💿 V
 - El usuario puede iniciar partida sin elegir modo manualmente (el modo es implícito/digital).
 - Se crea la sesión siempre con `config.playMode = 'digital'`.
 - No se muestra el picker manual de Reaction Cards propio de Vinilo durante la partida MVP.
-- Flujo de backstage digital intacto: reveal en 3/6/9/12/15/18 otorga carta, se muestra escena, se aplica/descarta, se sincroniza.
+- Flujo de backstage digital intacto: reveal en 3/6/9/12/15/18 otorga carta, se muestra escena, se ejecuta al pulsar "Continuar" (o sola al pasar de ronda) y se sincroniza.
 - Con <3 jugadores, FEATURING/RECORD_DEAL/DUEL/ALLIANCE no se reparten ni se pueden aplicar (comportamiento ya existente; se mantiene).
 - Compatibilidad: backend sigue aceptando `physical` para sesiones existentes/compatibilidad; no se elimina soporte server-side.
 
@@ -69,7 +69,7 @@ El MVP se jugará sin cartas físicas. Hoy el setup obliga a elegir entre 💿 V
 | `config.playMode` | Backend (validado) / Expo (origen) | sesión | persiste en snapshot de sesión |
 | Rutas/boardPosition/fans/score | Backend | sesión/jugador | snapshot persistente |
 | `backstageDeck` / `lastBackstageCard` | Backend | sesión (digital) | secreto, no expuesto; persiste en snapshot |
-| `backstageCard` pendiente | Backend | sesión (digital) | temporal hasta aplicar/descartar/nextRound |
+| `backstageCard` pendiente | Backend | sesión (digital) | temporal hasta "Continuar" o `nextRound`, que la ejecuta sola |
 | UI de navegación (tab bar visible) | Expo | pantalla | estado de navegación, no persistente |
 
 ## API and contracts
@@ -91,7 +91,7 @@ No cambia el contrato HTTP. Se mantiene:
 - [ ] Dado que el GM está en Home/Setup/Settings/Help, la bottom navigation se muestra y funciona normalmente.
 - [ ] Dado un setup MVP, cuando el GM configura jugadores, entonces no se muestra la opción Vinilo y puede iniciar sin seleccionar modo.
 - [ ] Dado un inicio de partida MVP, cuando se crea la sesión, entonces `config.playMode` es `digital`.
-- [ ] Dado un reveal en Streaming que cae en backstage, cuando el ganador aterriza, entonces se muestra la carta de backstage y puede aplicarse/descartarse correctamente.
+- [ ] Dado un reveal en Streaming que cae en backstage, cuando el ganador aterriza, entonces se muestra la carta de backstage y su efecto se ejecuta al pulsar "Continuar"; no se puede descartar.
 - [ ] Dado 2 jugadores, cuando se juega en digital, entonces FEATURING/RECORD_DEAL/DUEL/ALLIANCE no se reparten ni se pueden aplicar.
 - [ ] Dado una sesión antigua `physical` restaurada (compatibilidad), el backend la sigue aceptando (sin romper recuperación).
 - [ ] Errores de red/validación no corrompen estado local ni la sesión.

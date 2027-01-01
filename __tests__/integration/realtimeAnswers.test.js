@@ -207,13 +207,26 @@ describe('Realtime player actions', () => {
       expect(gm.state.players[1].score).toBe(2);
     });
 
-    test('a player cannot use or discard a card that is not theirs', async () => {
+    test('a card nobody continued runs when the GM moves on, and the screens show it', async () => {
+      await landPlayer2At(3, { deck: ['SOLD_OUT'] });
+      await call(gm, 'gm:next_round');
+      await settle(gm);
+      expect(gm.state.backstageCard).toBeNull();
+      expect(gm.state.lastReaction).toMatchObject({ cardType: 'SOLD_OUT', automatic: true });
+      expect(gm.state.players[1].score).toBe(2);
+
+      await call(gm, 'gm:start_round');
+      await call(gm, 'gm:resolve', { winnerId: null });
+      await settle(gm);
+      expect(gm.state.lastReaction).toBeNull();
+    });
+
+    test('a player cannot run a card that is not theirs', async () => {
       await landPlayer2At(3, { deck: ['SOLD_OUT'] });
       const session = gameService.sessions.get(sessionId);
       session.backstageCard.playerId = 'player_1';
       expect(await call(player, 'gm:reaction_use', { sourcePlayerId: 'player_1', cardType: 'SOLD_OUT' }))
         .toMatchObject({ success: false });
-      expect(await call(player, 'gm:backstage_discard', { playerId: 'player_1' })).toMatchObject({ success: false });
       expect(session.backstageCard).not.toBeNull();
     });
 

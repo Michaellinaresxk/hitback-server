@@ -4,7 +4,11 @@ const { BACKSTAGE_INTERVAL } = require('../../constants/backstage');
 /** Last Reaction Card applied in the current round, so every screen can show what it did. */
 function findLastReaction(session) {
   const entry = [...(session.history || [])].reverse().find((e) => e?.type === 'REACTION_CARD');
-  return entry && entry.round === (session.round || 0) ? entry : null;
+  if (!entry) return null;
+  const round = session.round || 0;
+  if (!entry.automatic) return entry.round === round ? entry : null;
+  // Una carta que se ejecutó sola al pasar de ronda se cuenta en la ronda que empieza, hasta que se resuelve.
+  return entry.round + 1 === round && session.currentRound ? entry : null;
 }
 
 function findAlliancePartnerId(session, playerId) {

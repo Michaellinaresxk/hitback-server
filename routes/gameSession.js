@@ -504,25 +504,6 @@ router.post('/session/:id/city-decision', async (req, res) => {
   }
 });
 
-/**
- * POST /api/v2/game/session/:id/backstage/discard
- * Discard the pending Streaming backstage card without applying it.
- */
-router.post('/session/:id/backstage/discard', async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { playerId = null } = req.body || {};
-    const result = await persistMutation(id, () =>
-      gameService.discardBackstageCard(id, playerId),
-    );
-    if (result.success) await broadcastRealtime(req, id);
-    const status = result.success ? 200 : (result.statusCode || 400);
-    res.status(status).json(result);
-  } catch (error) {
-    sendRouteError(res, '❌ Error descartando carta de backstage:', error);
-  }
-});
-
 router.post('/session/:id/alliances/:allianceId/dissolve', async (req, res) => {
   try {
     const { id, allianceId } = req.params;

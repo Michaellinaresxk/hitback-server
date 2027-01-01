@@ -485,7 +485,7 @@ describe('Expo HTTP contract', () => {
     expect(Object.keys(live.currentRound.bets)).toEqual(['player_1']);
   });
 
-  test('reveals, applies and discards a Streaming backstage card over HTTP', async () => {
+  test('reveals and applies a Streaming backstage card, which cannot be discarded', async () => {
     const created = await request(app)
       .post('/api/v2/game/session')
       .send(sessionConfig(['Ada', 'Lin'], { playMode: 'digital' }));
@@ -552,12 +552,11 @@ describe('Expo HTTP contract', () => {
       .post(`/api/v2/game/session/${id}/backstage/discard`)
       .set(auth(token))
       .send({ playerId: 'player_1' });
-    expect(discarded.status).toBe(200);
-    expect(discarded.body.discarded).toBe(true);
-    expect(live.backstageCard).toBeNull();
+    expect(discarded.status).toBe(404);
+    expect(live.backstageCard).not.toBeNull();
   });
 
-  test('clears an unused Streaming card when the next round starts', async () => {
+  test('runs an unplayed Streaming card when the next round starts', async () => {
     const created = await request(app)
       .post('/api/v2/game/session')
       .send(sessionConfig(['Ada', 'Lin'], { playMode: 'digital' }));
@@ -580,6 +579,7 @@ describe('Expo HTTP contract', () => {
 
     expect(round.status).toBe(200);
     expect(live.backstageCard).toBeNull();
+    expect(live.players[0].score).toBe(1);
   });
 
   test('activates B-SIDE after 4 losses, not 3 (aligned with Expo threshold)', async () => {

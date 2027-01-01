@@ -152,18 +152,6 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 
-  socket.on('gm:backstage_discard', async (payload = {}, callback) => {
-    try {
-      const sessionId = resolveSessionId();
-      if (!sessionId) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'No session bound');
-      const playerId = actingPlayerId(socket, payload.playerId || null);
-      const result = await persistMutation(sessionId, () => gameService.discardBackstageCard(sessionId, playerId));
-      if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo descartar');
-      await broadcastState(sessionId);
-      return ackOk(callback, { result });
-    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
-  });
-
   socket.on('gm:reaction_use', async (payload = {}, callback) => {
     try {
       const sessionId = resolveSessionId();

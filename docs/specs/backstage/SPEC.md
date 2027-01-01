@@ -53,7 +53,7 @@ Se elige **en el setup, antes de crear la sesión**, y no cambia durante la part
 6. Cuando un reveal deja al ganador en una casilla de backstage, el backend saca una carta del mazo y la deja como **carta en juego** (`session.backstageCard`), y la devuelve en `results.backstage`.
 7. Expo muestra la escena (_"🎟️ BACKSTAGE · Londres — Un crítico se te acercó… Obtienes BAD REVIEW"_) y, al continuar, **abre directamente el flujo de esa carta** (elegir objetivo, o el modal de FEATURING / ALLIANCE / DUEL).
 8. Al confirmar, `applyReactionCard` la aplica y borra `session.backstageCard`.
-9. Si la carta no se puede aplicar (por ejemplo, STOP_BLAST ya está activo) o el GM pulsa "Descartar", se pierde. `nextRound` borra cualquier `backstageCard` sin usar.
+9. La carta no se puede rechazar ni guardar: es la consecuencia del evento. El único botón es "Continuar". Si nadie lo pulsa, `nextRound` la ejecuta sola (si hace falta otro jugador, lo elige el backend). Si no se puede aplicar (por ejemplo, STOP_BLAST ya está activo), queda sin efecto.
 10. En Streaming el picker manual no se muestra: las cartas solo salen del backstage.
 11. El scoreboard muestra **"🎟️ A 1 acierto del Backstage"** cuando la siguiente casilla del jugador es backstage, y la ruta marca las casillas de backstage con 🎟️.
 
@@ -142,7 +142,7 @@ Las cartas de selección previa (FEATURING, RECORD_DEAL, ALLIANCE, DUEL) borran 
 - Tipos: `PlayMode`, `BackstageCard`.
 - `utils/worldtourUtils.ts`: `isBackstagePosition`, `hitsToNextBackstage` (puras).
 - `setup-game.tsx`: selector obligatorio 💿 Vinilo / 📡 Streaming.
-- `components/modal/BackstageModal.tsx` (nuevo): escena + botones "Usar carta" / "Descartar".
+- `components/modal/BackstageModal.tsx` (nuevo): escena + botón "Continuar".
 - `game.tsx` / `useGameFlow.ts`: tras el landing de la ciudad, si `results.backstage` existe muestra el modal y lanza el flujo de la carta con el jugador como origen (reutiliza `handleReactionCard`).
 - `ReactionCardPickerModal` / scoreboard: el botón del picker manual solo aparece en Vinilo; el aviso "A 1 acierto" solo en Streaming.
 - `TourLandingModal.tsx` / vista de ruta: 🎟️ en las casillas de backstage (solo Streaming).
@@ -168,7 +168,7 @@ Las cartas de selección previa (FEATURING, RECORD_DEAL, ALLIANCE, DUEL) borran 
 - [ ] Un reveal sin ganador, o que no llega a backstage, devuelve `null`.
 - [ ] Tras la escena se abre el flujo de esa carta; al aplicarla, `backstageCard` queda en `null`.
 - [ ] `applyReactionCard` con otra carta u otro jugador responde `400` y no crea ningún efecto.
-- [ ] "Descartar" o pasar a la siguiente ronda elimina la carta sin aplicarla.
+- [ ] Pasar a la siguiente ronda ejecuta la carta pendiente; no existe "Descartar".
 - [ ] El mazo nunca aparece en ninguna respuesta.
 - [ ] Trece robos seguidos dan las trece cartas sin repetir; al rebarajar, la primera no repite la última.
 - [ ] Si la app se cierra tras el reveal, al recuperar la sesión vuelve a ofrecer la carta en juego.

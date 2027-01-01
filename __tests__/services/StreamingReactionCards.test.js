@@ -137,6 +137,34 @@ describe('Streaming Reaction Cards', () => {
     expect(session.backstageCard).toMatchObject({ cardType: card });
   });
 
+  test.each(['FEATURING', 'ALLIANCE', 'DUEL', 'RECORD_DEAL'])(
+    '%s picks a partner by itself if the next round starts first', async (card) => {
+      draw(card);
+      await startRound();
+      const event = session.history.filter((e) => e.type === 'REACTION_CARD').pop();
+      expect(event).toMatchObject({ cardType: card, automatic: true });
+      expect([TARGET, OTHER]).toContain(event.targetPlayerId);
+      expect(session.backstageCard).toBeNull();
+    });
+
+  test.each(['STOP_BLAST', 'DUEL', 'FEATURING', 'RECORD_DEAL', 'ALLIANCE'])(
+    '%s is spent without effect when it is already running', (card) => {
+      expect(use(card, TARGET).event.noEffect).toBeUndefined();
+      expect(use(card, OTHER).event).toMatchObject({ noEffect: true, reason: 'ALREADY_ACTIVE' });
+      expect(session.backstageCard).toBeNull();
+    });
+
+  test('ALLIANCE is spent without effect when nobody is free to join', () => {
+    session.alliances.push({ id: 'a', player1Id: TARGET, player2Id: OTHER, roundsLeft: 2, status: 'active' });
+    expect(use('ALLIANCE', TARGET).event).toMatchObject({ noEffect: true, reason: 'ALREADY_ACTIVE' });
+  });
+
+  test('a card that runs by itself can win the game', async () => {
+    session.config.targetScore = 2;
+    draw('SOLD_OUT');
+    expect(await service.nextRound(session.id)).toMatchObject({ success: true, gameOver: true });
+  });
+
   test('a card can only be used once and only by its holder', () => {
     draw('SOLD_OUT');
     expect(service.applyReactionCard(session.id, { sourcePlayerId: TARGET, cardType: 'SOLD_OUT' }).success).toBe(false);

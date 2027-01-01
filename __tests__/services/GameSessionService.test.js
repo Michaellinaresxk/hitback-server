@@ -385,30 +385,21 @@ describe('GameSessionService contracts used by Expo', () => {
       expect(live.players[0].score).toBe(scoreBefore + 1);
     });
 
-    test('discards or rolls over an unused Streaming card', async () => {
+    test('an unplayed Streaming card runs by itself when the next round starts', async () => {
       const { session } = createDigitalSession();
       const live = await startAtPosition(session.id, 2);
       service.revealAnswer(session.id, 'player_1');
-
-      expect(service.discardBackstageCard(session.id, 'player_2')).toMatchObject({
-        success: false,
-        statusCode: 400,
-      });
-      expect(live.backstageCard).not.toBeNull();
-      expect(service.discardBackstageCard(session.id, 'player_1')).toMatchObject({
-        success: true,
-        discarded: true,
-      });
-      expect(live.backstageCard).toBeNull();
-
       live.backstageCard = {
         playerId: 'player_1',
         cardType: 'SOLD_OUT',
         position: 3,
         cityId: 'city_0_3',
       };
+      const scoreBefore = live.players[0].score;
+
       await service.nextRound(session.id);
       expect(live.backstageCard).toBeNull();
+      expect(live.players[0].score).toBe(scoreBefore + 1);
     });
 
     test('recovers sessions saved before the feature as Vinilo', () => {
