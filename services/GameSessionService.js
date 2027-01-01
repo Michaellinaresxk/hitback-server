@@ -2211,6 +2211,10 @@ class GameSessionService {
     if (round.answers[playerId]) {
       return { success: false, error: 'Ya respondiste esta ronda', alreadyAnswered: true };
     }
+    const eligibility = this._getRevealEligibility(session, playerId);
+    if (!eligibility.eligible) {
+      return { success: false, error: 'No puedes responder esta ronda', reason: eligibility.reason };
+    }
 
     const options = round.question?.options || [];
     const selected = options.find((o) => o.id === optionId) || options.find((o) => String(o.text).toLowerCase() === String(text || '').toLowerCase());
@@ -2232,10 +2236,12 @@ class GameSessionService {
     };
 
     const answersSnapshot = Object.values(round.answers).sort((a,b)=>(a.atMs||0)-(b.atMs||0));
-    const totalPlayers = (session.players || []).length;
-    const allAnswered = totalPlayers > 0 && Object.keys(round.answers).length >= totalPlayers;
+    // Players blocked by a card (freeze, duel, stop blast) cannot answer, so never wait for them.
+    const pendingPlayers = session.players.filter(
+      (p) => !round.answers[p.id] && this._getRevealEligibility(session, p.id).eligible,
+    ).length;
 
-    if (!allAnswered) {
+    if (pendingPlayers > 0) {
       return {
         success: true,
         correct: isCorrect,
@@ -2243,7 +2249,7 @@ class GameSessionService {
         playerId,
         optionId: selected.id,
         answers: answersSnapshot,
-        pendingPlayers: Math.max(0, totalPlayers - Object.keys(round.answers).length),
+        pendingPlayers,
         session: this._sanitizeSession(session),
       };
     }
@@ -2263,7 +2269,7 @@ class GameSessionService {
       roundResolved: true,
       winnerId,
       optionId: selected.id,
-      pointsAwarded: (winnerId && winnerId === playerId) ? (reveal.results?.pointsAwarded || 0) : 0,
+      pointsAwarded: reveal.results?.pointsAwarded || 0,
       answers: answersSnapshot,
       session: reveal.session,
       results: reveal.results,

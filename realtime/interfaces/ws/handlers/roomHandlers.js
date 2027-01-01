@@ -111,6 +111,7 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
       socket.data.role = role;
       socket.data.playerId = playerId || null;
       socket.join(room.sessionId);
+      socket.join(roomChannel(room));
 
       socket.emit('room:state', {
         sessionId: room.sessionId,
