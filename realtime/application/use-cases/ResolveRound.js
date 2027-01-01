@@ -18,8 +18,13 @@ class ResolveRound {
     // Optional guard: if roundId provided, make sure it matches current round context when possible.
     // (session.currentRound may be null after reveal; don't hard-fail on mismatch for MVP.)
 
+    // Closing a round early (somebody lost their connection) keeps what was already answered.
+    const { gameSessionService } = this.sessionGateway;
+    const answers = gameSessionService.answersInOrder(session.currentRound);
+    const resolvedWinnerId = winnerId || answers.find((a) => a.isCorrect)?.playerId || null;
+
     const result = await persistMutation(sessionId, () =>
-      this.sessionGateway.gameSessionService.revealAnswer(sessionId, winnerId, scoreModifiers, {
+      gameSessionService.revealAnswer(sessionId, resolvedWinnerId, scoreModifiers, {
         idempotencyKey: idempotencyKey || undefined,
       })
     );
@@ -47,6 +52,9 @@ class ResolveRound {
       room,
       session: updatedSession,
       result,
+      answerResult: this.sessionGateway.buildAnswerResult({
+        room, session: updatedSession, answers, result: { ...result, roundResolved: true, winnerId: resolvedWinnerId },
+      }),
       publicState: this.sessionGateway.buildPublicState(updatedSession, room),
       gmState: this.sessionGateway.buildGmState(updatedSession, room),
     };

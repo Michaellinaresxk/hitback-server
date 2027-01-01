@@ -129,6 +129,39 @@ class SessionGateway {
     };
   }
 
+  /** What every screen learns about an answer. Nothing about who was right until the round resolves. */
+  buildAnswerResult({ room, session, result, playerId = null, optionId = null, answers = [] }) {
+    const base = {
+      sessionId: room.sessionId,
+      roomCode: room.roomCode,
+      roundNumber: session?.round,
+      playerId,
+      playerName: (session?.players || []).find((p) => p.id === playerId)?.name || null,
+      roundResolved: Boolean(result.roundResolved),
+      winnerId: null,
+      pointsAwarded: 0,
+      gameOver: false,
+      answers: [],
+    };
+    if (!result.roundResolved) return base;
+    const { results = {} } = result;
+    return {
+      ...base,
+      optionId,
+      correct: answers.find((a) => a.playerId === playerId)?.isCorrect ?? null,
+      winnerId: result.winnerId || null,
+      pointsAwarded: results.pointsAwarded || 0,
+      gameOver: Boolean(result.gameOver || results.gameOver),
+      answers,
+      solution: {
+        answer: results.correctAnswer ?? null,
+        title: results.trackInfo?.title ?? null,
+        artist: results.trackInfo?.artist ?? null,
+      },
+      bonuses: results.scoreModifiers || [],
+    };
+  }
+
   buildGmState(session, room) {
     const safe = this.sanitizeSession(session);
     if (!safe) return null;

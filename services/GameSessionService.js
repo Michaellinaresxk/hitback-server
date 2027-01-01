@@ -1070,10 +1070,12 @@ class GameSessionService {
     }
 
     // Update B-SIDE streaks for all players based on round outcome
+    // En Vinilo el aviso del combo ocupa la pantalla y B-SIDE espera una ronda.
+    // En Streaming no hay aviso de combo: esperar solo lo haría llegar tarde.
     const newlyActivatedBSide = this._updateBSideStreaks(
       session,
       winnerId,
-      comboDetectedThisRound,
+      comboDetectedThisRound && session.config?.playMode !== 'digital',
     );
 
     if (winnerId && session.worldTourRoutes) {
@@ -1467,6 +1469,13 @@ class GameSessionService {
       p.stats.cardsReceived[type] = (p.stats.cardsReceived[type] || 0) + 1;
     };
 
+    // STOP BLAST y DUEL dejan fuera a los demás, no a quien saca la carta.
+    const markFrozenExcept = (freeIds) => {
+      session.players.filter((p) => !freeIds.includes(p.id)).forEach((p) => {
+        p.stats.roundsFrozen = (p.stats.roundsFrozen || 0) + 1;
+      });
+    };
+
     switch (cardType) {
       case 'MUTE': {
         // La carta se obtiene en el backstage: el silenciado es el portador
@@ -1513,7 +1522,7 @@ class GameSessionService {
           activeFromRound, status: 'active',
         });
         markReceived(sourcePlayerId, 'STOP_BLAST');
-        source.stats.roundsFrozen = (source.stats.roundsFrozen || 0) + 1;
+        markFrozenExcept([sourcePlayerId]);
         resultData = { holderId: sourcePlayerId };
         break;
       }
@@ -1530,6 +1539,7 @@ class GameSessionService {
           targetPlayerIds: [sourcePlayerId, targetPlayerId], roundsLeft: 1,
           createdAtRound: round, activeFromRound, status: 'active',
         });
+        markFrozenExcept([sourcePlayerId, targetPlayerId]);
         resultData = { challengerId: sourcePlayerId, opponentId: targetPlayerId };
         break;
       }
@@ -2268,6 +2278,11 @@ class GameSessionService {
     return options.map((text, i) => ({ id: labels[i], text }));
   }
 
+  /** Respuestas de la ronda, de la más rápida a la más lenta. Gana la primera correcta. */
+  answersInOrder(round) {
+    return Object.values(round?.answers || {}).sort((a, b) => (a.atMs || 0) - (b.atMs || 0));
+  }
+
   submitPlayerAnswer(sessionId, playerId, { optionId, text } = {}) {
     const session = this.sessions.get(sessionId);
     if (!session || !session.currentRound) {
@@ -2311,7 +2326,7 @@ class GameSessionService {
       atMs: Date.now(),
     };
 
-    const answersSnapshot = Object.values(round.answers).sort((a,b)=>(a.atMs||0)-(b.atMs||0));
+    const answersSnapshot = this.answersInOrder(round);
     // Players blocked by a card (freeze, duel, stop blast) cannot answer, so never wait for them.
     const pendingPlayers = session.players.filter(
       (p) => !round.answers[p.id] && this._getRevealEligibility(session, p.id).eligible,

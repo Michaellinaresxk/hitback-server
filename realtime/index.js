@@ -109,21 +109,9 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
           });
         }
 
-        const resultPlayer = (session?.players || []).find((p) => p.id === playerId);
-        io.to(`room:${room.roomCode}`).emit('round:answer_result', {
-          sessionId: room.sessionId,
-          roomCode: room.roomCode,
-          roundNumber: session?.round,
-          playerId,
-          playerName: resultPlayer?.name || null,
-          // Until the round resolves, nobody else may learn what was picked or if it was right.
-          ...(result.roundResolved ? { optionId: payload.optionId, correct: result.correct } : {}),
-          roundResolved: result.roundResolved,
-          winnerId: result.winnerId || null,
-          pointsAwarded: result.pointsAwarded || 0,
-          gameOver: result.gameOver || false,
-          answers: result.roundResolved ? result.answers || [] : [],
-        });
+        io.to(`room:${room.roomCode}`).emit('round:answer_result', sessionGateway.buildAnswerResult({
+          room, session, result, playerId, optionId: payload.optionId, answers: result.answers,
+        }));
 
         return callback?.({ success:true, ...result, answers: result.roundResolved ? result.answers : [], session: undefined });
       } catch (err) {
