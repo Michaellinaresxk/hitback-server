@@ -185,6 +185,8 @@ describe('Streaming Reaction Cards', () => {
     for (let i = 0; i < 3; i += 1) {
       await startRound();
       win(HOLDER);
+      // The stop draws a random card, and some would stop the holder from winning again.
+      session.backstageCard = null;
     }
     expect(session.players[2].effects.bSideActive).toBe(true);
   });
