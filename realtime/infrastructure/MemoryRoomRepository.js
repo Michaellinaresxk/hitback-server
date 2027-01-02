@@ -91,6 +91,8 @@ class MemoryRoomRepository {
   bindSession(roomCode, sessionId) {
     const room = this.getByRoomCode(roomCode);
     if (!room) return null;
+    // The previous game must not reach this room any more.
+    if (this.bySessionId.get(room.sessionId) === room) this.bySessionId.delete(room.sessionId);
     room.sessionId = sessionId;
     this.bySessionId.set(sessionId, room);
     this.persist(room);

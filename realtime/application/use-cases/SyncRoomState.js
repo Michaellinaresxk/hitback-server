@@ -7,7 +7,7 @@ class SyncRoomState {
   }
 
   async execute({ sessionId, roomCode, role, playerId }) {
-    const room = this.roomRepository.findByCodeOrSessionId(sessionId || roomCode);
+    const room = this.roomRepository.findByCodeOrSessionId(roomCode || sessionId);
     if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
 
     const session = await this.sessionGateway.getSession(room.sessionId);

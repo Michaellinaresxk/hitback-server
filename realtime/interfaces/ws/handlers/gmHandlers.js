@@ -38,10 +38,9 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
   }
 
   function resolveSessionId() {
-    if (socket.data?.sessionId) return socket.data.sessionId;
+    // The room can move on to another game while this socket stays connected.
     const room = roomRepository.findByCodeOrSessionId(socket.data?.roomCode || socket.data?.sessionId);
-    if (room?.sessionId) { socket.data.sessionId = room.sessionId; return room.sessionId; }
-    return null;
+    return room?.sessionId || socket.data?.sessionId || null;
   }
 
   socket.on('gm:start_game', async (_payload = {}, callback) => {
@@ -53,6 +52,57 @@ function registerGmHandlers({ io, socket, resolveRound, sessionGateway, roomRepo
       if (!result?.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result?.error || 'No se pudo iniciar');
       await broadcastState(sessionId);
       return ackOk(callback, { result });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  // Same room, same players and same music, from zero. The phones and the TV follow the room.
+  socket.on('gm:play_again', async (payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const previousId = resolveSessionId();
+      const room = previousId ? roomRepository.getBySessionId(previousId) : null;
+      if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
+      // The answer carries the new game's token: only who owns the finished one gets it.
+      if (!sessionGateway.verifyGmToken(previousId, payload.token)) throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'Invalid GM token');
+
+      const result = await persistMutation(previousId, async () => {
+        if (room.sessionId !== previousId) return { success: false, error: 'La partida nueva ya empezó' };
+        const created = gameService.createRematch(previousId, payload.worldTourRoutes);
+        if (!created.success) return created;
+        try {
+          const started = gameService.startGame(created.session.id);
+          if (!started.success) throw new Error(started.error);
+          await gameService.persistSession(created.session.id);
+        } catch (error) {
+          gameService.deleteSession(created.session.id);
+          throw error;
+        }
+        roomRepository.bindSession(room.roomCode, created.session.id);
+        return created;
+      });
+      if (!result.success) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, result.error);
+      await broadcastState(result.session.id);
+      return ackOk(callback, { sessionId: result.session.id, capabilityToken: result.capabilityToken });
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  // The GM leaves after the final: the TV gets ready for whoever comes next.
+  socket.on('gm:close_room', (_payload, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      io.to(`room:${socket.data.roomCode}`).emit('room:closed', { roomCode: socket.data.roomCode });
+      return ackOk(callback);
+    } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
+  });
+
+  socket.on('gm:set_language', async (payload = {}, callback) => {
+    try {
+      if (socket.data?.role !== 'gm') throw new RealtimeError(ErrorCodes.NOT_AUTHORIZED, 'GM role required');
+      const room = roomRepository.getByRoomCode(socket.data.roomCode);
+      if (!room) throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Room not found');
+      if (!room.setLanguage(payload.language)) throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'Unsupported language');
+      if (room.sessionId) await broadcastState(room.sessionId);
+      return ackOk(callback);
     } catch (error) { const p = ackError(callback, error); socket.emit('room:error', p.error); }
   });
 

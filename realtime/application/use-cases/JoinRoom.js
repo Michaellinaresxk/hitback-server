@@ -7,7 +7,7 @@ class JoinRoom {
     this.sessionGateway = sessionGateway;
   }
 
-  async execute({ sessionId, roomCode, role, token, playerId, displayName, socketId }) {
+  async execute({ sessionId, roomCode, role, token, playerId, displayName, language, socketId }) {
     if (!role || !['gm', 'player', 'display'].includes(role)) {
       throw new RealtimeError(ErrorCodes.INVALID_PAYLOAD, 'Invalid role');
     }
@@ -19,7 +19,9 @@ class JoinRoom {
 
     // GM can create room by sessionId (source of truth is existing session)
     let session = null;
-    if (sessionId) session = await this.sessionGateway.getSession(sessionId);
+    // The TV and the phones reconnect with the last game they saw: the room knows the current one.
+    const followsRoom = role !== 'gm' && room?.sessionId;
+    if (sessionId && !followsRoom) session = await this.sessionGateway.getSession(sessionId);
     if (!session && room?.sessionId) session = await this.sessionGateway.getSession(room.sessionId);
 
     // If GM joins by roomCode and provides sessionId, bind that session to the room.
@@ -45,6 +47,7 @@ class JoinRoom {
         throw new RealtimeError(ErrorCodes.ROOM_NOT_FOUND, 'Session not found');
       }
       room.connectGm(socketId);
+      room.setLanguage(language);
       room.nextStateVersion();
       this.roomRepository.persist(room);
       return {

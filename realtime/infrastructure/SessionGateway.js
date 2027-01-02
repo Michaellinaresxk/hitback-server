@@ -48,6 +48,7 @@ class SessionGateway {
     return {
       sessionId: safe.id,
       roomCode: room.roomCode,
+      language: room.language,
       status: safe.status,
       mode: safe.mode,
       gmPlayerId: safe.gmPlayerId || null,

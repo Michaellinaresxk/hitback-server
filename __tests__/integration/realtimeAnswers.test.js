@@ -122,6 +122,25 @@ describe('Realtime player actions', () => {
     expect(gameService.persistSession).toHaveBeenCalledWith(sessionId);
   });
 
+  test('when several are right the first one wins, and every screen gets both times', async () => {
+    gameService.sessions.get(sessionId).currentRound.startedAt = new Date(Date.now() - 2000).toISOString();
+    // A slow save of the first answer must not count against the second player.
+    gameService.persistSession.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(resolve, 400); }));
+    const firstAck = answer(player, true);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    await answer(gm, true);
+    await firstAck;
+    await settle(player);
+
+    const { winnerId, answers } = player.results.at(-1);
+    expect(winnerId).toBe('player_2');
+    expect(answers.map((a) => [a.playerId, a.isCorrect])).toEqual([['player_2', true], ['player_1', true]]);
+    expect(answers[0].elapsedMs).toBeGreaterThanOrEqual(2000);
+    expect(answers[1].elapsedMs - answers[0].elapsedMs).toBe(answers[1].atMs - answers[0].atMs);
+    expect(answers[1].atMs - answers[0].atMs).toBeGreaterThan(0);
+    expect(answers[1].atMs - answers[0].atMs).toBeLessThan(300);
+  });
+
   test('closing the round early keeps the right answer already given and tells every screen', async () => {
     await answer(player, true);
     expect((await call(gm, 'gm:resolve', { winnerId: null })).success).toBe(true);
@@ -261,6 +280,115 @@ describe('Realtime player actions', () => {
       await settle(gm);
       expect(gm.state.players[1].effects.isFrozen).toBe(false);
     });
+  });
+
+  describe('another game in the same room', () => {
+    const openTv = async () => {
+      const tv = openSocket();
+      await call(tv, 'room:join', { roomCode: gmJoin.roomCode, role: 'display' });
+      return tv;
+    };
+    const finish = () => {
+      const session = gameService.sessions.get(sessionId);
+      session.status = 'finished';
+      session.players[1].score = 30;
+    };
+    const playAgain = (socket = gm, token = gmJoin.token) => call(socket, 'gm:play_again', { token });
+
+    test('moves the TV and the phones to a new game with the same players, from zero', async () => {
+      const tv = await openTv();
+      finish();
+      const previousId = sessionId;
+      const ack = await playAgain();
+      expect(ack).toMatchObject({ success: true, capabilityToken: expect.any(String) });
+      expect(ack.sessionId).not.toBe(previousId);
+      sessionId = ack.sessionId;
+
+      await settle(tv);
+      await settle(player);
+      for (const socket of [tv, player]) {
+        expect(socket.state).toMatchObject({ sessionId, status: 'playing', round: 0, roomCode: gmJoin.roomCode, gmPlayerId: 'player_1' });
+        expect(socket.state.players.map((p) => [p.name, p.score, p.connected])).toEqual([['Mike', 0, true], ['Pepe', 0, true]]);
+      }
+      expect(gameService.sessions.get(sessionId).config.genres).toEqual(['ANY']);
+      expect(realtime.sessionGateway.verifyGmToken(sessionId, ack.capabilityToken)).toBe(true);
+      tv.disconnect();
+      gameService.deleteSession(previousId);
+    });
+
+    test('phones that stayed connected decide their city in the new game', async () => {
+      finish();
+      const previousId = sessionId;
+      sessionId = (await playAgain()).sessionId;
+      await call(gm, 'gm:next_round');
+      await landPlayer2At(1);
+      expect(await call(player, 'gm:city_decision', { position: 1, choice: 'teaser' })).toMatchObject({ success: true });
+      expect(gameService.sessions.get(sessionId).players[1].hype).toBe(1);
+      expect(gameService.sessions.get(previousId).players[1].hype).toBe(0);
+      gameService.deleteSession(previousId);
+    });
+
+    test('a phone that reconnects with the old game lands in the new one', async () => {
+      const phone = openSocket();
+      await call(gm, 'gm:release_player', { playerId: 'player_2' });
+      const { issuedToken } = await call(phone, 'room:join', { roomCode: gmJoin.roomCode, role: 'player', playerId: 'player_2' });
+      phone.disconnect();
+      finish();
+      const previousId = sessionId;
+      sessionId = (await playAgain()).sessionId;
+      const back = openSocket();
+      const ack = await call(back, 'room:rejoin', {
+        roomCode: gmJoin.roomCode, sessionId: previousId, role: 'player', playerId: 'player_2', token: issuedToken,
+      });
+      expect(ack).toMatchObject({ success: true, sessionId, state: { sessionId, status: 'playing' } });
+      back.disconnect();
+      gameService.deleteSession(previousId);
+    });
+
+    test('needs a finished game, the GM and their token, and starts only once', async () => {
+      expect(await playAgain()).toMatchObject({ success: false });
+      finish();
+      expect(await playAgain(player)).toMatchObject({ success: false });
+      expect(await playAgain(gm, null)).toMatchObject({ success: false });
+      const previousId = sessionId;
+      const acks = await Promise.all([playAgain(), playAgain()]);
+      expect(acks.filter((ack) => ack.success)).toHaveLength(1);
+      sessionId = acks.find((ack) => ack.success).sessionId;
+      gameService.deleteSession(previousId);
+    });
+
+    test('keeps the finished game when the new one cannot be saved', async () => {
+      finish();
+      const before = gameService.sessions.size;
+      gameService.persistSession.mockRejectedValueOnce(new Error('db down'));
+      expect(await playAgain()).toMatchObject({ success: false });
+      expect(gameService.sessions.size).toBe(before);
+      expect(realtime.roomRepository.getByRoomCode(gmJoin.roomCode).sessionId).toBe(sessionId);
+    });
+
+    test('only the GM sends the TV back to a new room', async () => {
+      const tv = await openTv();
+      const closed = [];
+      tv.on('room:closed', (m) => closed.push(m.roomCode));
+      expect(await call(player, 'gm:close_room')).toMatchObject({ success: false });
+      expect(await call(gm, 'gm:close_room')).toMatchObject({ success: true });
+      await settle(tv);
+      expect(closed).toEqual([gmJoin.roomCode]);
+      tv.disconnect();
+    });
+  });
+
+  test('the TV follows the language of the GM app', async () => {
+    await call(gm, 'room:rejoin', { ...gmJoin, language: 'pl' });
+    await settle(player);
+    expect(player.state.language).toBe('pl');
+    expect(await call(gm, 'gm:set_language', { language: 'en' })).toMatchObject({ success: true });
+    await settle(player);
+    expect(player.state.language).toBe('en');
+    expect(await call(gm, 'gm:set_language', { language: 'xx' })).toMatchObject({ success: false });
+    expect(await call(player, 'gm:set_language', { language: 'es' })).toMatchObject({ success: false });
+    await settle(player);
+    expect(player.state.language).toBe('en');
   });
 
   test('each phone bets only for its own player', async () => {

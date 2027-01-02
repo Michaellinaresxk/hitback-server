@@ -77,6 +77,8 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
     });
 
     socket.on('player:answer', async (payload = {}, callback) => {
+      // Before queueing: saving somebody else's answer must not add to this player's time.
+      const receivedAt = Date.now();
       try {
         const roomCode = payload.roomCode || socket.data.roomCode;
         const room = roomCode ? roomRepository.getByRoomCode(roomCode) : (socket.data.sessionId ? roomRepository.getBySessionId(socket.data.sessionId) : null);
@@ -92,7 +94,7 @@ function createRealtimeServer({ httpServer, corsOrigin }) {
         const sessionId = room.sessionId || payload.sessionId;
         if (!sessionId) return callback?.({ success:false, error:{ code:'INVALID_PAYLOAD', message:'No session bound' } });
 
-        const result = await persistMutation(sessionId, () => gameService.submitPlayerAnswer(sessionId, playerId, { optionId: payload.optionId, text: payload.text }));
+        const result = await persistMutation(sessionId, () => gameService.submitPlayerAnswer(sessionId, playerId, { optionId: payload.optionId, text: payload.text, receivedAt }));
         console.log('[realtime] player:answer result', { success: result.success, correct: result.correct, error: result.error });
         if (!result.success) return callback?.({ success:false, error:{ code:'ANSWER_REJECTED', message: result.error || 'Answer rejected' } });
 

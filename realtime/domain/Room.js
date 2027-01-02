@@ -1,3 +1,5 @@
+const LANGUAGES = ['es', 'en', 'pl'];
+
 class Room {
   constructor({ sessionId, roomCode, createdAt = Date.now() }) {
     this.sessionId = sessionId;
@@ -5,6 +7,7 @@ class Room {
     this.status = 'lobby'; // lobby | playing | finished
     this.createdAt = createdAt;
     this.stateVersion = 0;
+    this.language = null; // the GM's app language; the TV follows it
 
     this.gm = { connected: false, socketId: null, lastSeenAt: null };
     this.displays = new Map(); // socketId -> { connected, displayTokenHash, lastSeenAt }
@@ -18,6 +21,12 @@ class Room {
   nextStateVersion() {
     this.stateVersion += 1;
     return this.stateVersion;
+  }
+
+  setLanguage(language) {
+    if (!LANGUAGES.includes(language)) return false;
+    this.language = language;
+    return true;
   }
 
   setStatus(status) {

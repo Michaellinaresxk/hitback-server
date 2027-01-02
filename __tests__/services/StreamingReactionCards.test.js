@@ -179,6 +179,50 @@ describe('Streaming Reaction Cards', () => {
     expect(gateway().buildPublicState(session, room).bSide.comebackId).toBe(OTHER);
   });
 
+  test('a comeback restarts the count for everybody, so B-SIDE needs another 4 rounds', async () => {
+    session.players[0].effects.lossStreak = 3;
+    session.players[1].effects.bSideActive = true;
+    session.players[2].effects.bSideActive = true;
+    await startRound();
+    win(OTHER);
+    expect(session.players.map((p) => p.effects.lossStreak)).toEqual([0, 0, 0]);
+    // Whoever was already in B-SIDE has not had their +1 yet.
+    expect(session.players[1].effects.bSideActive).toBe(true);
+
+    const entered = [];
+    for (let i = 0; i < 4; i += 1) {
+      await startRound();
+      win(null);
+      entered.push(session.bSide.activatedIds);
+    }
+    expect(entered).toEqual([[], [], [], [HOLDER, OTHER]]);
+  });
+
+  test('being right but not first is not a miss', async () => {
+    service.trackService.tracks = ['Song', 'Other 1', 'Other 2'].map((title) => ({ title }));
+    const answer = (id, right) => {
+      const option = session.currentRound.question.options.find((o) => (o.text === 'Song') === right);
+      expect(service.submitPlayerAnswer(session.id, id, { optionId: option.id }).success).toBe(true);
+    };
+    session.players.forEach((p) => { p.effects.lossStreak = 3; });
+    session.players[1].effects.bSideActive = false;
+    await startRound();
+    answer(HOLDER, true);
+    answer(TARGET, true);
+    answer(OTHER, false);
+    expect(session.players.map((p) => p.effects.lossStreak)).toEqual([0, 0, 4]);
+    expect(session.bSide.activatedIds).toEqual([OTHER]);
+
+    // Already in B-SIDE: the +1 is only for whoever wins the round, so it stays.
+    session.players[1].effects.bSideActive = true;
+    session.backstageCard = null;
+    await startRound();
+    answer(HOLDER, true);
+    answer(TARGET, true);
+    answer(OTHER, false);
+    expect(session.players[1].effects).toMatchObject({ lossStreak: 0, bSideActive: true });
+  });
+
   test('a winning streak of somebody else does not delay B-SIDE in Streaming', async () => {
     // Nia missed the 2 rounds of the setup; the holder now wins 3 in a row.
     session.players[2].effects.lossStreak = 1;

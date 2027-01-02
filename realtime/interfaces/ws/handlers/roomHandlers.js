@@ -50,6 +50,7 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
         token: payload.token,
         playerId: payload.playerId,
         displayName: payload.displayName,
+        language: payload.language,
         socketId: socket.id,
       });
 
@@ -102,6 +103,7 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
         token: payload.token,
         playerId: payload.playerId,
         displayName: payload.displayName,
+        language: payload.language,
         socketId: socket.id,
       });
       const { room, session, role, issuedToken, playerId, state } = result;
@@ -166,9 +168,9 @@ function registerRoomHandlers({ io, socket, joinRoom, rejoinRoom, syncRoomState,
   }
 
   function handleDisconnect() {
-    const { sessionId } = socket.data || {};
-    if (!sessionId) return;
-    const room = roomRepository.getBySessionId(sessionId);
+    const { roomCode } = socket.data || {};
+    if (!roomCode) return;
+    const room = roomRepository.getByRoomCode(roomCode);
     if (!room) return;
     room.disconnectSocket(socket.id);
     room.nextStateVersion();

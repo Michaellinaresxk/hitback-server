@@ -413,11 +413,13 @@ class GameSessionService {
     return { eligible: true };
   }
 
-  _updateBSideStreaks(session, winnerId, suppressActivation = false) {
+  _updateBSideStreaks(session, winnerId, answers = {}, suppressActivation = false) {
     const newlyActivated = [];
     session.players.forEach((player) => {
       player.effects = player.effects || { lossStreak: 0, bSideActive: false };
-      if (winnerId && player.id === winnerId) {
+      // Acertar, aunque otro fuera más rápido, no es un fallo (en Vinilo no hay respuestas).
+      const wasRight = Boolean(answers[player.id]?.isCorrect);
+      if (wasRight || (winnerId && player.id === winnerId)) {
         player.effects.lossStreak = 0;
         return;
       }
@@ -627,6 +629,19 @@ class GameSessionService {
       session: this._sanitizeSession(session),
       capabilityToken,
     };
+  }
+
+  /** Otra partida con los mismos jugadores y la misma música, desde cero. */
+  createRematch(sessionId, worldTourRoutes = null) {
+    const previous = this.sessions.get(sessionId);
+    if (!previous) return { success: false, error: 'Sesión no encontrada' };
+    if (previous.status !== 'finished') return { success: false, error: 'La partida no ha terminado' };
+    return this.createSession({
+      ...previous.config,
+      players: previous.players.map((player) => player.name),
+      gmPlayerId: previous.gmPlayerId,
+      worldTourRoutes,
+    });
   }
 
   verifyCapability(sessionId, token) {
@@ -1068,15 +1083,25 @@ class GameSessionService {
         winnerPlayer.effects.lossStreak = 0;
       }
     }
+    // Streaming: con la remontada la cuenta empieza de cero para todos. Si no, B-SIDE
+    // vuelve a la tele enseguida, por los fallos que otro jugador ya llevaba.
+    const comebackRestartsCount =
+      Boolean(canonicalModifiers.bSidePlayerId) && session.config?.playMode === 'digital';
 
     // Update B-SIDE streaks for all players based on round outcome
     // En Vinilo el aviso del combo ocupa la pantalla y B-SIDE espera una ronda.
     // En Streaming no hay aviso de combo: esperar solo lo haría llegar tarde.
-    const newlyActivatedBSide = this._updateBSideStreaks(
-      session,
-      winnerId,
-      comboDetectedThisRound && session.config?.playMode !== 'digital',
-    );
+    let newlyActivatedBSide = [];
+    if (comebackRestartsCount) {
+      session.players.forEach((player) => { player.effects.lossStreak = 0; });
+    } else {
+      newlyActivatedBSide = this._updateBSideStreaks(
+        session,
+        winnerId,
+        round.answers,
+        comboDetectedThisRound && session.config?.playMode !== 'digital',
+      );
+    }
 
     if (winnerId && session.worldTourRoutes) {
       const winner = session.players.find((player) => player.id === winnerId);
@@ -2283,7 +2308,7 @@ class GameSessionService {
     return Object.values(round?.answers || {}).sort((a, b) => (a.atMs || 0) - (b.atMs || 0));
   }
 
-  submitPlayerAnswer(sessionId, playerId, { optionId, text } = {}) {
+  submitPlayerAnswer(sessionId, playerId, { optionId, text, receivedAt = Date.now() } = {}) {
     const session = this.sessions.get(sessionId);
     if (!session || !session.currentRound) {
       return { success: false, error: 'No hay ronda activa' };
@@ -2322,8 +2347,10 @@ class GameSessionService {
       optionId: selected.id,
       text: selected.text,
       isCorrect,
-      answeredAt: new Date().toISOString(),
-      atMs: Date.now(),
+      answeredAt: new Date(receivedAt).toISOString(),
+      atMs: receivedAt,
+      // Lo que tardó desde que la pregunta salió en pantalla.
+      elapsedMs: Math.max(0, receivedAt - Date.parse(round.startedAt)),
     };
 
     const answersSnapshot = this.answersInOrder(round);
